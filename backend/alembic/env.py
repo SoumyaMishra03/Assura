@@ -4,13 +4,9 @@ from __future__ import annotations
 
 from logging.config import fileConfig
 
-import app.db.models
-import app.jobs.models
-import app.modules.policies.models
-import app.modules.recommendations.models  # noqa: F401
 from alembic import context
-from app.core.config import get_settings
-from app.db.base import Base
+from app.shared.core.config import get_settings
+from app.shared.db.base import Base
 from sqlalchemy import engine_from_config, pool
 
 config = context.config

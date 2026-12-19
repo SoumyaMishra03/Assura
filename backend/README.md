@@ -28,21 +28,29 @@ Component 2 tables so the foundation stays compatible.
 ```
 backend/
   app/
-    api/                 health endpoints
-    core/                config, errors, logging, middleware
-    db/                  SQLAlchemy base, models, sessions
-    jobs/                job interfaces, durable queue, worker
-    modules/
+    main.py              uvicorn entrypoint
+    component1/          Component 1: policy understanding + recommendations
       policies/          file validation, extraction, identity, classification,
                          intake, processing, queries, router, schemas
       recommendations/   deterministic ranking, persistence, router, schemas
+    component2/          reserved for Component 2 claims module (placeholder)
+    shared/              reusable foundation/contracts for all components
+      api/               health endpoints
+      core/              config, errors, logging, middleware
+      db/                SQLAlchemy base, models, sessions
+      jobs/              job interfaces, durable queue, worker
+      providers/         OpenRouter, Sarvam, typed errors, fakes
+      storage/           local private file storage
       voice/             shared voice router
-    providers/           OpenRouter, Sarvam, typed errors, fakes
-    storage/             local private file storage
-    factory.py           create_app(...) dependency wiring
-    main.py              uvicorn entrypoint
+      deps.py            FastAPI dependencies and rider scope helpers
+      factory.py         create_app(...) dependency wiring
+      files.py           filename sanitisation helper
   alembic/               authoritative schema migrations
-  tests/                 unit, API (SQLite), and PostgreSQL integration tests
+  postman/               importable Postman collection + local environment
+  tests/
+    conftest.py          shared fixtures and fake adapters
+    unit/                fast isolated unit + API tests (SQLite)
+    integration/         PostgreSQL integration tests (opt-in)
 ```
 
 ## Local setup
@@ -134,7 +142,7 @@ All Component 1 routes are under `/api/v1` (configurable via
 | --- | --- | --- |
 | `POST` | `/api/v1/policies/documents` | Upload PDF, DOCX, JPG/JPEG, or PNG (multipart `file`, `rider_id`, optional `document_name`, `rider_name`, `policy_id`). `202` queued, `200` if duplicate content for that rider. |
 | `GET` | `/api/v1/policies/documents/{document_id}` | Processing status, page count, extraction methods, safe error, attempts. |
-| `POST` | `/api/v1/policies/documents/{document_id}/retry` | Re-queue a failed/incomplete document (`202`). |
+| `POST` | `/api/v1/policies/documents/{document_id}/retry` | Re-queue a failed/incomplete document (`202`; `200` if classified synchronously in inline mode). |
 | `GET` | `/api/v1/riders/{rider_id}/policies` | Rider-scoped policy list with pagination (`limit`, `offset`) and nine-category coverage map. |
 | `GET` | `/api/v1/policies/{policy_id}` | Policy identity, summary, all nine category statuses, clauses with page/document provenance. |
 | `PATCH` | `/api/v1/policies/{policy_id}` | Rider correction of policy number/insurer/name/policyholder/status/dates. |
@@ -430,6 +438,41 @@ rider saves their own profile), `partner_platform` (consented platform data), or
   marked `classified`.
 - Tradeoff: a single-worker SQL queue is simple and survives restarts but is
   modest in throughput; it is intentional for the prototype.
+
+## Testing with Postman
+
+An importable collection and local environment are included under `postman/`:
+
+- `postman/Assura_Component1.postman_collection.json`
+- `postman/Assura_local.postman_environment.json`
+
+Quick steps:
+
+1. Start PostgreSQL, apply `alembic upgrade head`, load the seed SQL, and run
+   `uvicorn app.main:app --reload --port 8000` from `backend/`.
+2. In Postman choose **Import** and select both files, then select the
+   **Assura Local** environment (top-right dropdown).
+3. Start with **Health → Live / Ready**.
+4. **Policies → Get seeded policy** works immediately with the seeded demo IDs.
+5. To exercise the full upload pipeline, open **Policies → Upload policy
+   document**, select a PDF/DOCX/JPG/PNG in the `file` form-data row, and click
+   **Send**. Classification requires `ASSURA_OPENROUTER_API_KEY` in `.env`
+   (without it the document moves to `failed` with `llm_not_configured`).
+   The request test script saves `documentId` automatically; use **Get document
+   status** to poll until `classified` (the background worker handles it when
+   `ASSURA_JOBS_ENABLED=true`).
+6. **Behaviour**, **Recommendations**, and **Guardrails** requests work without
+   any LLM key; they use deterministic logic and deterministic profile data.
+7. **Voice** requests require `ASSURA_SARVAM_API_KEY`; without it they return
+   `voice_not_configured`.
+8. Every request sends `X-Rider-Id`; change the environment's `riderId` to
+   `riderId2` (or use the guardrail requests) to see `403`/`404` scoping errors.
+
+The seeded IDs in the local environment are synthetic demo data:
+`riderId = 10000000-0000-4000-8000-000000000001`,
+`policyId = 30000000-0000-4000-8000-000000000001`,
+`documentId = 40000000-0000-4000-8000-000000000001`,
+`runId = 80000000-0000-4000-8000-000000000001`.
 
 ## Tests and quality checks
 

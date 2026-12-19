@@ -1,0 +1,326 @@
+"""Shared core tests: settings, dependencies, logging, middleware, storage, errors."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from app.shared.core.config import Settings
+from app.shared.core.context import reset_request_id, set_request_id
+from app.shared.core.errors import (
+    BadRequestError,
+    ForbiddenError,
+    StorageError,
+    UnsupportedFileTypeError,
+    ValidationAppError,
+    register_exception_handlers,
+)
+from app.shared.core.logging import JsonFormatter, configure_logging
+from app.shared.core.middleware import RequestContextMiddleware
+from app.shared.deps import (
+    ensure_rider_scope,
+    get_optional_rider_header,
+    get_rider_header,
+)
+from app.shared.storage.base import LocalFileStorage
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from tests.conftest import RIDER_1
+
+
+def _settings(tmp_path: Path, **overrides) -> Settings:
+    base = {
+        "environment": "test",
+        "storage_root": tmp_path / "storage",
+        "openrouter_api_key": None,
+        "sarvam_api_key": None,
+        "jobs_enabled": False,
+    }
+    base.update(overrides)
+    return Settings(_env_file=None, **base)
+
+
+def test_settings_normalise_prefix_and_log_level(tmp_path):
+    settings = _settings(tmp_path, api_prefix="api/v2/", log_level="debug")
+    assert settings.api_prefix == "/api/v2"
+    assert settings.log_level == "DEBUG"
+    assert settings.is_test is True
+
+    root_prefix = _settings(tmp_path, api_prefix="/", log_level="info")
+    assert root_prefix.api_prefix == ""
+    assert root_prefix.is_test is True
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"environment": "staging"},
+        {"max_upload_bytes": 0},
+        {"ocr_min_confidence": 1.01},
+        {"min_native_text_chars": 0},
+        {"pdf_render_dpi": 50},
+        {"openrouter_max_retries": 10},
+        {"job_lease_seconds": 5},
+        {"max_clauses_per_page": 0},
+    ],
+)
+def test_settings_reject_out_of_range_values(tmp_path, overrides):
+    with pytest.raises(ValidationError):
+        _settings(tmp_path, **overrides)
+
+
+def test_rider_header_dependencies_validate_uuids():
+    assert get_rider_header(x_rider_id=f"  {RIDER_1}  ") == RIDER_1
+    assert get_optional_rider_header(x_rider_id=None) is None
+    assert get_optional_rider_header(x_rider_id=str(RIDER_1)) == RIDER_1
+
+    with pytest.raises(BadRequestError) as exc_info:
+        get_rider_header(x_rider_id=None)
+    assert exc_info.value.code == "rider_id_required"
+    assert exc_info.value.status_code == 400
+
+    with pytest.raises(ValidationAppError) as blank_exc:
+        get_rider_header(x_rider_id="   ")
+    assert blank_exc.value.code == "invalid_rider_id"
+
+    with pytest.raises(ValidationAppError) as exc_info:
+        get_rider_header(x_rider_id="not-a-uuid")
+    assert exc_info.value.code == "invalid_rider_id"
+    assert exc_info.value.status_code == 422
+
+    with pytest.raises(ValidationAppError):
+        get_optional_rider_header(x_rider_id="not-a-uuid")
+
+    ensure_rider_scope(RIDER_1, RIDER_1)
+    with pytest.raises(ForbiddenError) as scope_exc:
+        ensure_rider_scope(RIDER_1, UUID("10000000-0000-4000-8000-000000000002"))
+    assert scope_exc.value.code == "rider_scope_mismatch"
+    assert scope_exc.value.status_code == 403
+
+
+def test_json_formatter_redacts_secrets_truncates_long_values_and_adds_request_id():
+    set_request_id("req-log-1")
+    try:
+        record = logging.LogRecord(
+            "assura.test", logging.INFO, __file__, 1, "message with context", (), None
+        )
+        record.api_key = "super-secret-value"
+        record.Authorization = "Bearer should-not-leak"
+        record.note = "x" * 600
+        record._private = "hidden"
+        rendered = JsonFormatter().format(record)
+        payload = json.loads(rendered)
+    finally:
+        reset_request_id()
+
+    assert payload["request_id"] == "req-log-1"
+    assert payload["message"] == "message with context"
+    assert payload["api_key"] == "[redacted]"
+    assert payload["Authorization"] == "[redacted]"
+    assert payload["note"].endswith("...[truncated]")
+    assert len(payload["note"]) == 500 + len("...[truncated]")
+    assert "_private" not in payload
+    assert "super-secret-value" not in rendered
+    assert "should-not-leak" not in rendered
+
+
+def test_json_formatter_includes_exception_text():
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError:
+        import sys
+
+        record = logging.LogRecord(
+            "assura.test",
+            logging.ERROR,
+            __file__,
+            1,
+            "failed",
+            (),
+            exc_info=sys.exc_info(),
+        )
+    payload = json.loads(JsonFormatter().format(record))
+    assert "RuntimeError: boom" in payload["exception"]
+
+
+def test_configure_logging_is_idempotent_and_installs_json_handler():
+    configure_logging("warning")
+    configure_logging("INFO")
+    root = logging.getLogger()
+    assert root.level == logging.INFO
+    assert len(root.handlers) == 1
+    assert isinstance(root.handlers[0].formatter, JsonFormatter)
+    assert logging.getLogger("httpx").level == logging.WARNING
+
+
+def test_request_id_middleware_echoes_and_errors_use_same_request_id(client):
+    ok = client.get("/health/live", headers={"X-Request-Id": "custom-req-1"})
+    assert ok.status_code == 200
+    assert ok.headers["x-request-id"] == "custom-req-1"
+
+    error = client.get("/api/v1/riders/10000000-0000-4000-8000-000000000001/policies")
+    generated_id = error.headers["x-request-id"]
+    assert generated_id
+    assert error.json()["error"]["request_id"] == generated_id
+
+    error_with_header = client.get(
+        "/api/v1/riders/10000000-0000-4000-8000-000000000001/policies",
+        headers={"X-Request-Id": "custom-req-2"},
+    )
+    assert error_with_header.headers["x-request-id"] == "custom-req-2"
+    assert error_with_header.json()["error"]["request_id"] == "custom-req-2"
+
+    missing_route = client.get("/definitely-not-a-route", headers={"X-Request-Id": "nf-1"})
+    assert missing_route.status_code == 404
+    assert missing_route.json()["error"]["code"] == "not_found"
+    assert missing_route.json()["error"]["request_id"] == "nf-1"
+
+
+def test_validation_errors_never_echo_submitted_values(client):
+    response = client.post(
+        "/api/v1/recommendations",
+        headers={
+            "X-Rider-Id": str(RIDER_1),
+            "Content-Type": "application/json",
+        },
+        content=b'{"limit": 999, "secret_payload": "do-not-echo"}',
+    )
+    assert response.status_code == 422
+    body = response.json()["error"]
+    assert body["code"] == "validation_error"
+    assert body["request_id"]
+    assert isinstance(body["details"]["errors"], list)
+    assert body["details"]["errors"][0]["loc"]
+    assert "do-not-echo" not in response.text
+
+    malformed = client.post(
+        "/api/v1/recommendations",
+        headers={
+            "X-Rider-Id": str(RIDER_1),
+            "Content-Type": "application/json",
+        },
+        content=b"{not-json-payload",
+    )
+    assert malformed.status_code == 422
+    assert malformed.json()["error"]["code"] == "validation_error"
+    assert "not-json-payload" not in malformed.text
+
+
+def test_unhandled_exception_returns_safe_envelope():
+    mini = FastAPI()
+    mini.add_middleware(RequestContextMiddleware)
+    register_exception_handlers(mini)
+
+    @mini.get("/boom")
+    def boom() -> None:
+        raise RuntimeError("SECRET-STACK-DETAILS")
+
+    with TestClient(mini, raise_server_exceptions=False) as client:
+        response = client.get("/boom", headers={"X-Request-Id": "boom-req"})
+
+    assert response.status_code == 500
+    body = response.json()["error"]
+    assert body["code"] == "internal_error"
+    assert body["message"] == "An unexpected error occurred."
+    assert body["request_id"] == "boom-req"
+    assert response.headers["x-request-id"] == "boom-req"
+    assert "SECRET-STACK-DETAILS" not in response.text
+
+
+def test_readiness_reports_degraded_components(app):
+    class FailingStorage:
+        def healthcheck(self) -> None:
+            raise StorageError("storage down", code="storage_unavailable")
+
+    class FailingSession:
+        def execute(self, *_args, **_kwargs) -> None:
+            raise RuntimeError("database down")
+
+        def close(self) -> None:
+            return None
+
+    original_storage = app.state.storage
+    original_factory = app.state.session_factory
+    try:
+        with TestClient(app) as client:
+            app.state.storage = FailingStorage()
+            storage_down = client.get("/health/ready")
+            assert storage_down.status_code == 503
+            assert storage_down.json()["status"] == "degraded"
+            assert storage_down.json()["components"] == {
+                "database": "ok",
+                "storage": "unavailable",
+            }
+
+            app.state.storage = original_storage
+            app.state.session_factory = lambda: FailingSession()
+            db_down = client.get("/health/ready")
+            assert db_down.status_code == 503
+            assert db_down.json()["components"] == {
+                "database": "unavailable",
+                "storage": "ok",
+            }
+    finally:
+        app.state.storage = original_storage
+        app.state.session_factory = original_factory
+
+
+def test_local_storage_roundtrip_overwrite_and_delete(tmp_path):
+    storage = LocalFileStorage(tmp_path / "root")
+    storage.healthcheck()
+    assert storage.exists("policies/rider/doc.pdf") is False
+
+    storage.save("policies/rider/doc.pdf", b"first")
+    assert storage.exists("policies/rider/doc.pdf") is True
+    assert storage.read("policies/rider/doc.pdf") == b"first"
+
+    with pytest.raises(StorageError) as conflict:
+        storage.save("policies/rider/doc.pdf", b"second")
+    assert conflict.value.code == "storage_conflict"
+
+    storage.save("policies/rider/doc.pdf", b"second", overwrite=True)
+    assert storage.read("policies/rider/doc.pdf") == b"second"
+
+    storage.delete("policies/rider/doc.pdf")
+    assert storage.exists("policies/rider/doc.pdf") is False
+    storage.delete("policies/rider/doc.pdf")
+
+    with pytest.raises(StorageError) as missing:
+        storage.read("policies/rider/doc.pdf")
+    assert missing.value.code == "storage_not_found"
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["", "../escape.txt", "a/../../escape.txt", "/absolute.txt", "\\absolute.txt", "C:/x.txt"],
+)
+def test_local_storage_rejects_escaping_or_invalid_keys(tmp_path, key):
+    storage = LocalFileStorage(tmp_path / "root")
+    with pytest.raises(StorageError) as exc_info:
+        storage.save(key, b"data")
+    assert exc_info.value.code == "invalid_storage_key"
+
+
+def test_local_storage_wraps_os_errors(tmp_path):
+    root = tmp_path / "root"
+    storage = LocalFileStorage(root)
+    (root / "blocker").write_bytes(b"file")
+    with pytest.raises(StorageError) as write_error:
+        storage.save("blocker/child.bin", b"data")
+    assert write_error.value.code == "storage_write_failed"
+
+
+def test_exception_types_have_expected_status_and_retryability():
+    error = UnsupportedFileTypeError("bad")
+    assert error.status_code == 422
+    assert error.code == "unsupported_file_type"
+    assert error.retryable is False
+    custom = ValidationAppError("custom", code="custom_code", status_code=409, retryable=True)
+    assert custom.code == "custom_code"
+    assert custom.status_code == 409
+    assert custom.retryable is True

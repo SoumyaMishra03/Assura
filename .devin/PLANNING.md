@@ -46,24 +46,30 @@ FastAPI application (modular monolith)
 
 PostgreSQL is the system of record. Start with one modest instance and vertical scaling; add replicas/sharding only when measured growth requires them. Do not add a cache for this small pilot without a read bottleneck. Document extraction and LLM calls can be slow: the foundation owner must choose a bounded background-job mechanism and status/polling contract before these paths are implemented. For the hackathon, prefer the smallest reliable option; a durable queue can be added if the chosen deployment supports it.
 
-### Shared implementation layout (proposed)
+### Shared implementation layout (implemented)
 
 ```text
 backend/
   app/
     main.py
-    core/                 settings, errors, logging
-    db/                   engine, session, shared base
-    providers/            OpenRouter and Sarvam adapters
-    modules/
-      policies/            Component 1
-      recommendations/    Component 1
-      claims/              Component 2
-      voice/               shared voice adapter/routes
+    component1/            Component 1
+      policies/            intake, extraction, identity, classification, queries
+      recommendations/     deterministic ranking, persistence, routes
+    component2/            reserved for Component 2 claims module
+    shared/                reusable foundation for all components
+      api/                 health routes
+      core/                settings, errors, logging, middleware
+      db/                  engine, session, shared base/models
+      jobs/                durable queue and worker
+      providers/           OpenRouter and Sarvam adapters + fakes
+      storage/             private local file storage
+      voice/               shared voice routes
+      deps.py, factory.py, files.py
+  alembic/                 authoritative migrations
+  postman/                 importable collection + local environment
   tests/
     unit/
     integration/
-alembic/
 data/
   assura_prototype.sql     synthetic bootstrap/reference dump
 ```

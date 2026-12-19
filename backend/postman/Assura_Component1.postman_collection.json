@@ -1,0 +1,895 @@
+{
+  "info": {
+    "_postman_id": "a6c2d7e6-6d5d-4c1c-9a5f-3f1d3b1a7101",
+    "name": "Assura Component 1",
+    "description": "Importable Postman collection for the Assura backend (Component 1 + shared voice/health). Select a local rider UUID in the X-Rider-Id header; seed IDs are synthetic demo data.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Live",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/live",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "live"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"status is ok\", () => pm.expect(pm.response.json().status).to.eql(\"ok\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ready",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "ready"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"components ok\", () => pm.expect(pm.response.json().components.database).to.eql(\"ok\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Component 1 - Policies",
+      "item": [
+        {
+          "name": "Upload policy document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/policies/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "policies",
+                "documents"
+              ]
+            },
+            "description": "Choose any PDF, DOCX, JPG/JPEG, or PNG in the form-data 'file' row. Classification requires ASSURA_OPENROUTER_API_KEY in backend/.env. The document is queued (202) and the worker processes it when ASSURA_JOBS_ENABLED=true; poll Get document status until classified.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "rider_id",
+                  "value": "{{riderId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "document_name",
+                  "value": "Postman test policy",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted or duplicate (200/202)\", () => pm.expect([200, 202]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "if (body.document_id) { pm.collectionVariables.set(\"documentId\", body.document_id); }",
+                  "if (body.policy_id) { pm.collectionVariables.set(\"policyId\", body.policy_id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get document status",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/policies/documents/{{documentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "policies",
+                "documents",
+                "{{documentId}}"
+              ]
+            },
+            "description": "Poll until status is classified (or failed). Saves policyId when available."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"document found\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"has a valid status\", () => pm.expect([\"uploaded\", \"extracting\", \"extracted\", \"classified\", \"failed\"]).to.include(body.status));",
+                  "if (body.policy_id) { pm.collectionVariables.set(\"policyId\", body.policy_id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Retry failed document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/policies/documents/{{documentId}}/retry",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "policies",
+                "documents",
+                "{{documentId}}",
+                "retry"
+              ]
+            },
+            "description": "Use after a failed/incomplete document (e.g. after installing Tesseract or setting the OpenRouter key)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"retry accepted or document already classified\", () => pm.expect([202, 200, 409]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List rider policies",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/riders/{{riderId}}/policies?limit=20&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "riders",
+                "{{riderId}}",
+                "policies"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"policies listed\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"has items array\", () => pm.expect(pm.response.json().items).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get seeded policy",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/policies/{{seedPolicyId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "policies",
+                "{{seedPolicyId}}"
+              ]
+            },
+            "description": "Works immediately after loading data/assura_prototype.sql; no LLM key needed."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"policy found\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"nine category statuses\", () => pm.expect(pm.response.json().category_status).to.have.lengthOf(9));",
+                  "pm.test(\"clauses present\", () => pm.expect(pm.response.json().clauses.length).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get policy detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/policies/{{policyId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "policies",
+                "{{policyId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"policy found\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"nine category statuses\", () => pm.expect(pm.response.json().category_status).to.have.lengthOf(9));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Patch policy identity",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/policies/{{policyId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "policies",
+                "{{policyId}}"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyholder_name\": \"Arjun Kumar\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"policy corrected\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"updated policyholder\", () => pm.expect(pm.response.json().policyholder_name).to.eql(\"Arjun Kumar\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Component 1 - Behaviour",
+      "item": [
+        {
+          "name": "Save behaviour profile",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/riders/{{riderId}}/behavior",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "riders",
+                "{{riderId}}",
+                "behavior"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"observation_days\": 30,\n  \"average_shift_hours\": 8.5,\n  \"night_shift_pct\": 35,\n  \"rainy_shift_pct\": 42,\n  \"high_risk_area_shift_pct\": 20,\n  \"monthly_bandh_exposure\": 2,\n  \"profile_source\": \"rider_reported\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"profile saved\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"source is rider_reported\", () => pm.expect(pm.response.json().profile_source).to.eql(\"rider_reported\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get behaviour profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/riders/{{riderId}}/behavior",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "riders",
+                "{{riderId}}",
+                "behavior"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"profile returned\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"has observation notice\", () => pm.expect(pm.response.json().data_notice).to.be.a(\"string\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Component 1 - Recommendations",
+      "item": [
+        {
+          "name": "Generate recommendations",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/recommendations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "recommendations"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"recommendation run created (201)\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"items ranked\", () => pm.expect(body.items.length).to.be.above(0));",
+                  "pm.test(\"synthetic caveat present\", () => pm.expect(body.caveats.join(\" \").toLowerCase()).to.include(\"synthetic\"));",
+                  "pm.collectionVariables.set(\"runId\", body.run_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get recommendation run",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/recommendations/{{runId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "recommendations",
+                "{{runId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"run returned\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"has items\", () => pm.expect(pm.response.json().items).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get seeded recommendation run",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/recommendations/{{seedRunId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "recommendations",
+                "{{seedRunId}}"
+              ]
+            },
+            "description": "Works immediately after loading data/assura_prototype.sql; no LLM key needed."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"seeded run returned\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Shared - Voice (requires Sarvam key)",
+      "item": [
+        {
+          "name": "Transcribe audio",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/voice/transcriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "voice",
+                "transcriptions"
+              ]
+            },
+            "description": "Requires ASSURA_SARVAM_API_KEY; choose any small WAV/MP3 file in the file row.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "language",
+                  "value": "en-IN",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"transcription or typed provider error\", () => { const ok = pm.response.code === 200; const err = pm.response.code >= 400 && pm.response.json().error; pm.expect(ok || err).to.be.true; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Synthesize speech",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/voice/syntheses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "voice",
+                "syntheses"
+              ]
+            },
+            "description": "Requires ASSURA_SARVAM_API_KEY; returns audio bytes on success.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Hello rider, this is Assura.\",\n  \"language_code\": \"en-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"audio or typed provider error\", () => { const ok = pm.response.code === 200; const err = pm.response.code >= 400 && pm.response.json().error; pm.expect(ok || err).to.be.true; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Guardrails - Negative checks",
+      "item": [
+        {
+          "name": "Missing X-Rider-Id returns 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/policies/{{seedPolicyId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "policies",
+                "{{seedPolicyId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 rider_id_required\", () => { pm.response.to.have.status(400); pm.expect(pm.response.json().error.code).to.eql(\"rider_id_required\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mismatched rider scope returns 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId2}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/riders/{{riderId}}/policies",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "riders",
+                "{{riderId}}",
+                "policies"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"403 rider_scope_mismatch\", () => { pm.response.to.have.status(403); pm.expect(pm.response.json().error.code).to.eql(\"rider_scope_mismatch\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Other rider's policy returns 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Rider-Id",
+                "value": "{{riderId2}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/policies/{{seedPolicyId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "policies",
+                "{{seedPolicyId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 policy_not_found\", () => { pm.response.to.have.status(404); pm.expect(pm.response.json().error.code).to.eql(\"policy_not_found\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "riderId",
+      "value": "10000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "riderId2",
+      "value": "10000000-0000-4000-8000-000000000002",
+      "type": "string"
+    },
+    {
+      "key": "seedPolicyId",
+      "value": "30000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "seedDocumentId",
+      "value": "40000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "seedRunId",
+      "value": "80000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "documentId",
+      "value": "40000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "policyId",
+      "value": "30000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "runId",
+      "value": "80000000-0000-4000-8000-000000000001",
+      "type": "string"
+    }
+  ]
+}

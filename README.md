@@ -43,6 +43,14 @@ Unit tests run without live provider credentials or PostgreSQL. The PostgreSQL
 integration test is opt-in via `ASSURA_TEST_DATABASE_URL` and requires a
 disposable database; see `backend/README.md`.
 
+To test the API manually in Postman, import
+`backend/postman/Assura_Component1.postman_collection.json` and
+`backend/postman/Assura_local.postman_environment.json`, then select the
+**Assura Local** environment. The collection includes health, upload/status/
+retry, policy, behaviour, recommendation, voice, and rider-scoping guardrail
+requests with synthetic seeded IDs; see the Postman section of
+[`backend/README.md`](backend/README.md#testing-with-postman).
+
 ## Scope and guardrails
 
 - Backend only; no frontend or insurer claim submission.

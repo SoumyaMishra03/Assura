@@ -9,19 +9,19 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
-import app.jobs.models
-import app.modules.recommendations.models
+import app.component1.recommendations.models
+import app.shared.jobs.models
 import pytest
-from app.core.config import Settings
-from app.db.base import Base
-from app.db.models import Rider
-from app.modules.policies.extraction import ExtractedPage, ExtractionResult
-from app.modules.policies.models import (
+from app.component1.policies.extraction import ExtractedPage, ExtractionResult
+from app.component1.policies.models import (
     InsuranceProduct,
     PolicyDocument,
     RiderBehaviorProfile,
 )
-from app.providers.fakes import FakeOpenRouterClient, FakeVoiceProvider
+from app.shared.core.config import Settings
+from app.shared.db.base import Base
+from app.shared.db.models import Rider
+from app.shared.providers.fakes import FakeOpenRouterClient, FakeVoiceProvider
 from pydantic import BaseModel
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
@@ -111,7 +111,7 @@ class MemoryStorage:
 
     def read(self, key: str) -> bytes:
         if key not in self.files:
-            from app.core.errors import StorageError
+            from app.shared.core.errors import StorageError
 
             raise StorageError("missing", code="storage_not_found")
         return self.files[key]
@@ -404,7 +404,7 @@ def stub_extractor() -> StubExtractor:
 
 @pytest.fixture
 def app(settings, session_factory, fake_openrouter, memory_storage, stub_extractor):
-    from app.factory import create_app
+    from app.shared.factory import create_app
 
     return create_app(
         settings,
