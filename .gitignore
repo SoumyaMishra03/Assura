@@ -1,1 +1,26 @@
+# Secrets / local environment
 .env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Tooling caches and coverage
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+frontend/node_modules/
+frontend/dist/
+
+# Local runtime data (uploaded files, SQLite scratch databases)
+var/
+backend/var/
+*.db
+*.sqlite3

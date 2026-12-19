@@ -181,6 +181,21 @@ CREATE TABLE IF NOT EXISTS voice_turns (
     UNIQUE (voice_session_id, turn_number)
 );
 
+CREATE TABLE IF NOT EXISTS background_jobs (
+    id UUID PRIMARY KEY,
+    job_type VARCHAR(100) NOT NULL,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'running', 'succeeded', 'failed')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    max_attempts INTEGER NOT NULL DEFAULT 3 CHECK (max_attempts >= 1),
+    run_after TIMESTAMPTZ NOT NULL DEFAULT now(),
+    locked_at TIMESTAMPTZ,
+    last_error VARCHAR(1000),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS claims (
     id UUID PRIMARY KEY,
     rider_id UUID NOT NULL REFERENCES riders(id) ON DELETE CASCADE,
@@ -201,6 +216,11 @@ CREATE TABLE IF NOT EXISTS claims (
     estimated_income_loss_inr NUMERIC(10, 2) CHECK (estimated_income_loss_inr >= 0),
     structured_profile JSONB NOT NULL DEFAULT '{}'::jsonb,
     logged_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    current_assessment_job_id UUID REFERENCES background_jobs(id) ON DELETE SET NULL,
+    idempotency_key VARCHAR(100),
+    idempotency_fingerprint VARCHAR(64),
+    UNIQUE (rider_id, idempotency_key),
     CHECK ((status <> 'logged') OR logged_at IS NOT NULL)
 );
 
@@ -215,6 +235,8 @@ CREATE TABLE IF NOT EXISTS claim_evidence (
     verification_status TEXT NOT NULL DEFAULT 'pending'
         CHECK (verification_status IN ('pending', 'accepted', 'needs_review', 'rejected')),
     uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    content_sha256 VARCHAR(64),
+    UNIQUE (claim_id, content_sha256),
     CHECK (storage_key !~ '^[A-Za-z]:[/\\]')
 );
 
@@ -223,6 +245,7 @@ CREATE TABLE IF NOT EXISTS claim_policy_assessments (
     claim_id UUID NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
     rider_policy_id UUID NOT NULL REFERENCES rider_policies(id) ON DELETE CASCADE,
     rank INTEGER NOT NULL CHECK (rank > 0),
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
     fit_score NUMERIC(5, 2) NOT NULL CHECK (fit_score BETWEEN 0 AND 100),
     estimated_success_likelihood_pct NUMERIC(5, 2)
         CHECK (estimated_success_likelihood_pct BETWEEN 0 AND 100),
@@ -231,8 +254,8 @@ CREATE TABLE IF NOT EXISTS claim_policy_assessments (
     rationale TEXT NOT NULL,
     disclaimer TEXT NOT NULL DEFAULT 'AI estimate for preparation only; not an insurer decision or guarantee of claim approval.',
     assessed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (claim_id, rider_policy_id),
-    UNIQUE (claim_id, rank)
+    UNIQUE (claim_id, rider_policy_id, version),
+    UNIQUE (claim_id, version, rank)
 );
 
 CREATE TABLE IF NOT EXISTS claim_readiness_reports (
@@ -240,6 +263,8 @@ CREATE TABLE IF NOT EXISTS claim_readiness_reports (
     claim_id UUID NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
     recommended_assessment_id UUID REFERENCES claim_policy_assessments(id) ON DELETE SET NULL,
     version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+    readiness_band VARCHAR(40) NOT NULL DEFAULT 'needs_information'
+        CHECK (readiness_band IN ('needs_information', 'potentially_ready_for_review', 'no_matching_policy')),
     estimated_success_likelihood_pct NUMERIC(5, 2)
         CHECK (estimated_success_likelihood_pct BETWEEN 0 AND 100),
     supporting_factors JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -252,9 +277,23 @@ CREATE TABLE IF NOT EXISTS claim_readiness_reports (
     model_provider TEXT NOT NULL DEFAULT 'openrouter',
     model_name TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source_job_id UUID UNIQUE REFERENCES background_jobs(id) ON DELETE SET NULL,
+    source_fingerprint VARCHAR(64),
     UNIQUE (claim_id, version)
 );
 
+CREATE TABLE IF NOT EXISTS claim_events (
+    id UUID PRIMARY KEY,
+    claim_id UUID NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+    event_type VARCHAR(80) NOT NULL,
+    actor_type VARCHAR(20) NOT NULL CHECK (actor_type IN ('rider', 'assistant', 'system')),
+    from_status VARCHAR(40),
+    to_status VARCHAR(40),
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS ix_background_jobs_job_type ON background_jobs (job_type);
 CREATE INDEX IF NOT EXISTS idx_rider_policies_rider ON rider_policies (rider_id, status);
 CREATE INDEX IF NOT EXISTS idx_documents_rider ON policy_documents (rider_id, uploaded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_document_pages_document ON document_pages (document_id, page_number);
@@ -262,9 +301,12 @@ CREATE INDEX IF NOT EXISTS idx_policy_clauses_policy_category ON policy_clauses 
 CREATE INDEX IF NOT EXISTS idx_recommendation_runs_rider ON recommendation_runs (rider_id, generated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_voice_sessions_rider ON voice_sessions (rider_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_claims_rider_status ON claims (rider_id, status, reported_at DESC);
+CREATE INDEX IF NOT EXISTS idx_claims_current_assessment_job ON claims (current_assessment_job_id);
 CREATE INDEX IF NOT EXISTS idx_claim_evidence_claim ON claim_evidence (claim_id);
 CREATE INDEX IF NOT EXISTS idx_claim_assessments_claim_rank ON claim_policy_assessments (claim_id, rank);
+CREATE INDEX IF NOT EXISTS idx_claim_assessments_claim_rank_version ON claim_policy_assessments (claim_id, version, rank);
 CREATE INDEX IF NOT EXISTS idx_readiness_reports_claim_version ON claim_readiness_reports (claim_id, version DESC);
+CREATE INDEX IF NOT EXISTS idx_claim_events_claim_created ON claim_events (claim_id, created_at);
 
 -- Fictional riders. The phone numbers use a reserved-looking demo pattern.
 INSERT INTO riders (id, full_name, phone_number, email, city, preferred_language, consent_status, consented_at)
