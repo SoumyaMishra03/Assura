@@ -60,44 +60,123 @@ Component 1-specific documentation is in
 architecture diagram at
 [`../references/arch_diagram/Assura_Component1.drawio`](../references/arch_diagram/Assura_Component1.drawio).
 
-## Local setup
+## Set up and run the backend
 
-Prerequisites: Python 3.12, a running PostgreSQL instance, and (for scanned
-PDFs/images) the `tesseract` binary on `PATH` or configured via
-`ASSURA_TESSERACT_CMD`. Unit tests do not need Tesseract or provider keys.
+These instructions use Windows PowerShell. Create a **dedicated local
+development database** for Assura. Do not use a database that contains data you
+care about. For scanned PDFs and images, install the Tesseract executable and
+put it on `PATH`; ordinary text PDFs and the rest of the API work without it.
+
+### 1. Check prerequisites
+
+Install Python 3.12, PostgreSQL 16+, and the PostgreSQL command-line client.
+Make sure the PostgreSQL service is running.
+From the repository root, verify Python and `psql` are available:
 
 ```powershell
-cd backend
+python --version
+psql --version
+```
+
+### 2. Create the Python environment
+
+Run these commands from the repository root:
+
+```powershell
+Set-Location backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 pip install -e ".[dev]"
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Create a database and configure `ASSURA_DATABASE_URL` in `.env`, for example:
+If you already have `backend/.env`, the conditional copy leaves it untouched.
+Edit that file locally; never commit provider keys or database passwords.
+
+### 3. Create a dedicated development database
+
+If you already have an **empty, dedicated** Assura development database, skip
+the SQL creation below and point `ASSURA_DATABASE_URL` at it. Otherwise, connect
+to your local PostgreSQL server:
+
+```powershell
+psql -U postgres -h localhost -d postgres
+```
+
+At the `psql` prompt, create a role and database for this prototype, then exit:
 
 ```sql
-CREATE ROLE assura LOGIN PASSWORD 'assura';
-CREATE DATABASE assura OWNER assura;
+CREATE ROLE assura_dev LOGIN PASSWORD 'assura_dev_password';
+CREATE DATABASE assura_dev OWNER assura_dev;
+\q
 ```
 
-Apply migrations and load the synthetic demo rows:
+These are example local credentials; choose your own. If the role or database
+already exists, do not drop it or rerun the creation commands. Use a new
+dedicated database if you are unsure about its contents. In `backend/.env`, set
+the matching connection URL:
+
+```dotenv
+ASSURA_DATABASE_URL=postgresql+psycopg://assura_dev:assura_dev_password@localhost:5432/assura_dev
+```
+
+If your password contains reserved URL characters, URL-encode it in the
+connection string.
+
+### 4. Configure providers and browser access
+
+Set `ASSURA_OPENROUTER_API_KEY` in `backend/.env` to process policy documents,
+create text claim profiles, and generate readiness assessments. Set
+`ASSURA_SARVAM_API_KEY` to test speech transcription and synthesis. Health
+checks, the seeded policy register, and deterministic recommendations can be
+tested without those keys. Keep `ASSURA_JOBS_ENABLED=true` for document and
+claim assessment processing.
+
+For the integrated local frontend, allow both Vite development origins:
+
+```dotenv
+ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
+```
+
+The example backend environment already contains these CORS origins. Only
+configured origins are accepted; do not replace them with a wildcard.
+`Idempotency-Key` is allowed because browser claim intake uses it.
+
+### 5. Apply migrations and seed the demo data
+
+Keep working from `backend/`, with the virtual environment active:
 
 ```powershell
 alembic upgrade head
-psql -U assura -h localhost -d assura -v ON_ERROR_STOP=1 -f ..\data\assura_prototype.sql
+psql -U assura_dev -h localhost -d assura_dev -v ON_ERROR_STOP=1 -f ..\data\assura_prototype.sql
 ```
 
-Run the API:
+The database must be empty before the first migration. If Alembic reports that
+tables already exist while no revision is recorded, stop and use a fresh
+development database; do not drop tables or run `alembic stamp head` blindly.
+If your database has already been migrated and seeded, skip this step; do not
+load the seed file again. It contains synthetic demo records, including rider
+`10000000-0000-4000-8000-000000000001`, whose consent is granted.
+
+### 6. Start the API and check it
+
+Start the backend from `backend/`:
 
 ```powershell
-uvicorn app.main:app --reload --port 8000
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Interactive docs are at `http://localhost:8000/docs`. Health checks:
+Keep this terminal open. In another PowerShell terminal, check the service:
 
-- `GET /health/live` → `{"status": "ok"}`
-- `GET /health/ready` → database + storage readiness (`503` when degraded)
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health/live
+Invoke-RestMethod http://127.0.0.1:8000/health/ready
+```
+
+Open `http://127.0.0.1:8000/docs` for the interactive API explorer. Structured
+logs are written to the terminal and the rotating file configured by
+`ASSURA_LOG_FILE` (default `backend/var/logs/assura.jsonl`).
 
 ### Environment variables
 
@@ -126,10 +205,74 @@ Only explicitly configured origins are accepted. The CORS middleware allows
 is required for text and direct-voice claim intake. Do not replace the origin
 list with a wildcard.
 
+## Manual claim smoke test
+
+Run this after the API is ready and `ASSURA_OPENROUTER_API_KEY` is configured.
+The seeded demo rider below has consent granted. Use the same headers for every
+request, and keep the generated idempotency key when retrying this one intake.
+
+In a second PowerShell terminal:
+
+```powershell
+$riderId = "10000000-0000-4000-8000-000000000001"
+$headers = @{
+    "X-Rider-Id" = $riderId
+    "Idempotency-Key" = "manual-$([guid]::NewGuid())"
+}
+$body = @{
+    description = "I slipped during a delivery shift and hurt my wrist."
+    source_channel = "text"
+    language_code = "en-IN"
+} | ConvertTo-Json
+
+$claim = Invoke-RestMethod `
+    -Method Post `
+    -Uri "http://127.0.0.1:8000/api/v1/claims/intake" `
+    -Headers $headers `
+    -ContentType "application/json" `
+    -Body $body
+$claim | ConvertTo-Json -Depth 8
+$claimId = $claim.claim_id
+```
+
+Request a readiness assessment and poll until it finishes:
+
+```powershell
+$assessment = Invoke-RestMethod `
+    -Method Post `
+    -Uri "http://127.0.0.1:8000/api/v1/claims/$claimId/assess" `
+    -Headers $headers
+
+while ($assessment.assessment_status -in @("pending", "running")) {
+    Start-Sleep -Seconds 1
+    $assessment = Invoke-RestMethod `
+        -Method Get `
+        -Uri "http://127.0.0.1:8000/api/v1/claims/$claimId/readiness" `
+        -Headers $headers
+}
+$assessment | ConvertTo-Json -Depth 12
+```
+
+Review the report and its policy citations. To record the package locally in
+Assura, run:
+
+```powershell
+Invoke-RestMethod `
+    -Method Post `
+    -Uri "http://127.0.0.1:8000/api/v1/claims/$claimId/log" `
+    -Headers $headers
+```
+
+This last request changes the claim's local Assura status only. It does not
+send anything to an insurer. Evidence upload and voice intake examples are in
+[`app/component2/README.md`](app/component2/README.md). Avoid live provider
+requests if you do not want to use provider quota.
+
 ## Authentication and rider scope (prototype)
 
-There is no full auth system in this prototype. Every Component 1 route except
-health requires an `X-Rider-Id: <uuid>` header. Rules:
+There is no full authentication system in this prototype. Every rider-scoped
+Component 1 and Component 2 route requires an `X-Rider-Id: <uuid>` header;
+health routes are exempt. Rules:
 
 - Path `rider_id` must match `X-Rider-Id`, otherwise `403 rider_scope_mismatch`.
 - Upload takes a multipart `rider_id` form field; if `X-Rider-Id` is sent it
