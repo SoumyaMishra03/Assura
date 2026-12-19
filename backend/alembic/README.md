@@ -1,5 +1,5 @@
 # Database migrations
 
-Place coordinated Alembic revisions in `versions/`. Keep migrations additive and review shared-table changes with both component owners before merging.
+Alembic revisions in `versions/` are the authoritative schema history. Keep migrations additive and coordinate shared-table changes with both component owners before merging.
 
-The current synthetic bootstrap schema and records are in `../../data/assura_prototype.sql`. Before adding migrations, agree which artifact is authoritative for fresh database setup and keep the other synchronized.
+`../../data/assura_prototype.sql` contains synthetic demo data and idempotent table definitions for the prototype. Keep it aligned with the migrations; never treat its fictional records as production data.

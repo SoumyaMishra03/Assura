@@ -1,0 +1,220 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" agent="Assura" version="24.7.17">
+  <diagram id="component1-arch" name="Component 1 Architecture">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1560" pageHeight="1470" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Assura - Component 1 Architecture (Policy Understanding + Behaviour-Aware Recommendations)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=20;fontStyle=1;fontColor=#1F2937;" vertex="1" parent="1">
+          <mxGeometry x="40" y="12" width="1300" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Backend Component 1 + shared foundation. Component 2 claims code is out of scope on this branch (app/component2/ intentionally left empty)." style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=11;fontColor=#6B7280;" vertex="1" parent="1">
+          <mxGeometry x="40" y="43" width="1300" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="clients" value="Clients / callers" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#F5F5F5;strokeColor=#666666;strokeWidth=1.5;fontStyle=1;fontSize=12;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="75" width="1440" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="client_rider" value="&lt;b&gt;Delivery rider&lt;/b&gt;&lt;br&gt;React PWA / future frontend" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#666666;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="clients">
+          <mxGeometry x="30" y="45" width="280" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="client_postman" value="&lt;b&gt;Postman&lt;/b&gt;&lt;br&gt;collection + Assura Local environment" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#666666;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="clients">
+          <mxGeometry x="350" y="45" width="290" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="client_tests" value="&lt;b&gt;Automated tests&lt;/b&gt;&lt;br&gt;pytest unit/API + PostgreSQL integration + live HTTP E2E" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#666666;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="clients">
+          <mxGeometry x="680" y="45" width="320" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="client_c2" value="&lt;b&gt;Component 2 - claims&lt;/b&gt;&lt;br&gt;Out of scope here; &lt;code&gt;app/component2/&lt;/code&gt; left empty for separate owner" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EFEFEF;strokeColor=#999999;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="clients">
+          <mxGeometry x="1040" y="45" width="370" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="shared_runtime" value="FastAPI shared runtime - app/shared" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#EAF1FB;strokeColor=#6C8EBF;strokeWidth=1.5;fontStyle=1;fontSize=12;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="220" width="1440" height="145" as="geometry" />
+        </mxCell>
+        <mxCell id="middleware" value="&lt;b&gt;RequestContextMiddleware + error handlers&lt;/b&gt;&lt;br&gt;X-Request-Id, JSON logs, redaction, safe error envelope" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DDEBFA;strokeColor=#6C8EBF;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="shared_runtime">
+          <mxGeometry x="30" y="50" width="300" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="scope" value="&lt;b&gt;Rider auth / scope dependency&lt;/b&gt;&lt;br&gt;&lt;code&gt;X-Rider-Id&lt;/code&gt; validated: 400 missing,&lt;br&gt;403 mismatch, 404 out-of-scope" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DDEBFA;strokeColor=#6C8EBF;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="shared_runtime">
+          <mxGeometry x="350" y="50" width="310" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="voice" value="&lt;b&gt;Shared voice routes&lt;/b&gt;&lt;br&gt;&lt;code&gt;/api/v1/voice/transcriptions&lt;/code&gt;&lt;br&gt;&lt;code&gt;/api/v1/voice/syntheses&lt;/code&gt;&lt;br&gt;Uses &lt;code&gt;VoiceProvider&lt;/code&gt;; requires Sarvam key" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DDEBFA;strokeColor=#6C8EBF;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="shared_runtime">
+          <mxGeometry x="1060" y="50" width="350" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="health" value="&lt;b&gt;Shared health routes&lt;/b&gt;&lt;br&gt;&lt;code&gt;/health/live&lt;/code&gt; | &lt;code&gt;/health/ready&lt;/code&gt;&lt;br&gt;Public; readiness checks PostgreSQL + private storage" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DDEBFA;strokeColor=#6C8EBF;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="shared_runtime">
+          <mxGeometry x="680" y="50" width="350" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="component1" value="Component 1 - app/component1" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFF8E8;strokeColor=#D79B00;strokeWidth=1.5;fontStyle=1;fontSize=12;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="395" width="1440" height="565" as="geometry" />
+        </mxCell>
+        <mxCell id="policies_col" value="Policies subdomain" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFDF7;strokeColor=#D6B656;strokeWidth=1.5;fontStyle=1;fontSize=12;container=1;collapsible=0;" vertex="1" parent="component1">
+          <mxGeometry x="20" y="45" width="540" height="390" as="geometry" />
+        </mxCell>
+        <mxCell id="pol_api" value="&lt;b&gt;Policies router + schemas&lt;/b&gt;&lt;br&gt;POST /documents | GET /documents/{id} | POST /documents/{id}/retry | GET /policies/{id} | PATCH /policies/{id} | GET /riders/{id}/policies | GET/PUT /riders/{id}/behavior" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DDEBFA;strokeColor=#6C8EBF;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="policies_col">
+          <mxGeometry x="20" y="60" width="500" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="intake" value="&lt;b&gt;PolicyIntakeService&lt;/b&gt;&lt;br&gt;Validate extension / MIME / magic bytes and size; SHA-256 per-rider dedupe (200 duplicate vs 202 new); store private object; create document + optional explicit policy; enqueue durable job; retry failed / incomplete document" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DDEBFA;strokeColor=#6C8EBF;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="policies_col">
+          <mxGeometry x="20" y="135" width="250" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="query" value="&lt;b&gt;PolicyQueryService&lt;/b&gt;&lt;br&gt;Rider-owned list / detail; nine-category statuses; clauses with page + document + extraction-method provenance; rider-confirmed identity patch with date validation; behaviour profile upsert / get" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DDEBFA;strokeColor=#6C8EBF;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="policies_col">
+          <mxGeometry x="290" y="135" width="230" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="repo" value="&lt;b&gt;PolicyRepository (SQLAlchemy)&lt;/b&gt;&lt;br&gt;Rider-scoped reads/writes, policy grouping, category status refresh, summary upsert, product/behaviour queries" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="policies_col">
+          <mxGeometry x="20" y="290" width="500" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="pipeline_col" value="Background processing pipeline" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFDF7;strokeColor=#D6B656;strokeWidth=1.5;fontStyle=1;fontSize=12;container=1;collapsible=0;" vertex="1" parent="component1">
+          <mxGeometry x="580" y="45" width="420" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="queue" value="&lt;b&gt;Durable background job queue + single JobWorker&lt;/b&gt;&lt;br&gt;&lt;code&gt;background_jobs&lt;/code&gt;: lease, polling, retry with backoff, permanent vs retryable failures; inline queue mode in tests" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="pipeline_col">
+          <mxGeometry x="20" y="55" width="380" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="proc" value="&lt;b&gt;PolicyProcessingService - 3 commit boundaries&lt;/b&gt;&lt;br&gt;1) extracting / attempts -&gt; 2) extract pages, attach or create grouped policy, extracted -&gt; 3) classify, refresh clauses/statuses/summary, classified. Failures record a safe error and never mark classified." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="pipeline_col">
+          <mxGeometry x="20" y="125" width="380" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="extract" value="&lt;b&gt;DocumentExtractor + OCR router&lt;/b&gt;&lt;br&gt;PDF native text (pypdf); scanned PDF pages rendered (pypdfium2) + Tesseract OCR; JPG/PNG OCR; DOCX logical pages (python-docx). Low-confidence or empty pages are skipped." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="pipeline_col">
+          <mxGeometry x="20" y="200" width="380" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="identity" value="&lt;b&gt;PolicyIdentityExtractor&lt;/b&gt;&lt;br&gt;Regex extraction of policy number, insurer, holder and policy name; unidentifiable policies remain &lt;code&gt;pending_review&lt;/code&gt; placeholders" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="pipeline_col">
+          <mxGeometry x="20" y="280" width="380" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="classifier" value="&lt;b&gt;ClauseClassifier&lt;/b&gt;&lt;br&gt;OpenRouter structured JSON -&gt; nine categories; verifies &lt;code&gt;original_text&lt;/code&gt; is a verbatim normalized substring of the page text; caps clauses per page" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="pipeline_col">
+          <mxGeometry x="20" y="345" width="380" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="summary" value="&lt;b&gt;SummaryGenerator&lt;/b&gt;&lt;br&gt;OpenRouter plain-language summary + key coverage / exclusions / conditions; flags missing categories; records model/provider; deterministic fallback if summary call fails" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="pipeline_col">
+          <mxGeometry x="20" y="415" width="380" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="recommendations_col" value="Recommendations subdomain" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFDF7;strokeColor=#D6B656;strokeWidth=1.5;fontStyle=1;fontSize=12;container=1;collapsible=0;" vertex="1" parent="component1">
+          <mxGeometry x="1020" y="45" width="400" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="rec_api" value="&lt;b&gt;Recommendations router&lt;/b&gt;&lt;br&gt;&lt;code&gt;POST /api/v1/recommendations&lt;/code&gt; | &lt;code&gt;GET /api/v1/recommendations/{run_id}&lt;/code&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFE6CC;strokeColor=#D79B00;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="recommendations_col">
+          <mxGeometry x="20" y="60" width="360" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="rec_service" value="&lt;b&gt;RecommendationService&lt;/b&gt;&lt;br&gt;Requires stored behaviour profile (409 otherwise); reads active catalogue + rider's existing cover/categories; saves behaviour snapshot and run/items; stored run lookup is rider-scoped; persists via SQLAlchemy" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFE6CC;strokeColor=#D79B00;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="recommendations_col">
+          <mxGeometry x="20" y="135" width="360" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="ranker" value="&lt;b&gt;Deterministic ranking - no LLM&lt;/b&gt;&lt;br&gt;Score 0-100: base 40 + 30 x behaviour fit + 6 for existing cover type / 20 for new gap + premium bonus (max 5) + waiting-period bonus (max 5). Sort by score desc, gap flag, premium, product code. Rationale explains signals; gaps list missing cover types / categories." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFE6CC;strokeColor=#D79B00;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="recommendations_col">
+          <mxGeometry x="20" y="225" width="360" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="guard_note" value="&lt;b&gt;Claim-rate &amp;amp; evidence guardrails&lt;/b&gt;&lt;br&gt;Claim rate never affects the score; returned only with &lt;code&gt;claim_rate_evidence&lt;/code&gt; (synthetic_demo / verified_insurer_data / not_available). Caveats state the catalogue is synthetic demo data and not financial, legal, or insurance advice." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFE6CC;strokeColor=#D79B00;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="recommendations_col">
+          <mxGeometry x="20" y="375" width="360" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="shared_adapters" value="Shared adapters / ports - app/shared" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#EAF5EA;strokeColor=#82B366;strokeWidth=1.5;fontStyle=1;fontSize=12;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="975" width="1440" height="155" as="geometry" />
+        </mxCell>
+        <mxCell id="settings_port" value="&lt;b&gt;Settings + errors + logging&lt;/b&gt;&lt;br&gt;&lt;code&gt;ASSURA_*&lt;/code&gt; env, &lt;code&gt;AppError&lt;/code&gt; taxonomy, request context" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="shared_adapters">
+          <mxGeometry x="30" y="50" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="db_port" value="&lt;b&gt;SQLAlchemy sessions / Base&lt;/b&gt;&lt;br&gt;PostgreSQL engine + session factory; SQLite in-memory for unit tests; Alembic owns schema" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="shared_adapters">
+          <mxGeometry x="310" y="50" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="storage_port" value="&lt;b&gt;FileStorage port&lt;/b&gt;&lt;br&gt;&lt;code&gt;LocalFileStorage&lt;/code&gt;: private root, opaque keys, path traversal blocked" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="shared_adapters">
+          <mxGeometry x="590" y="50" width="220" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="provider_port" value="&lt;b&gt;LLM provider port&lt;/b&gt;&lt;br&gt;&lt;code&gt;OpenRouterClient&lt;/code&gt; with timeouts / retries; &lt;code&gt;FakeOpenRouterClient&lt;/code&gt; in tests" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="shared_adapters">
+          <mxGeometry x="860" y="50" width="220" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="job_voice_port" value="&lt;b&gt;Job + voice primitives&lt;/b&gt;&lt;br&gt;&lt;code&gt;JobQueue&lt;/code&gt; / &lt;code&gt;JobWorker&lt;/code&gt;; &lt;code&gt;SarvamVoiceProvider&lt;/code&gt; + &lt;code&gt;FakeVoiceProvider&lt;/code&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="shared_adapters">
+          <mxGeometry x="1130" y="50" width="240" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="data_external" value="Data stores + external services" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#F3EAF7;strokeColor=#9673A6;strokeWidth=1.5;fontStyle=1;fontSize=12;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1150" width="1440" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="pg" value="&lt;b&gt;PostgreSQL 16+ - authoritative schema via Alembic&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;b&gt;Shared:&lt;/b&gt; riders | background_jobs&lt;br&gt;&lt;b&gt;C1 policies:&lt;/b&gt; rider_behavior_profiles | insurance_products | rider_policies | policy_documents | document_pages | policy_clauses | policy_category_status | policy_summaries&lt;br&gt;&lt;b&gt;C1 recommendations:&lt;/b&gt; recommendation_runs | policy_recommendations&lt;br&gt;&lt;b&gt;Future C2:&lt;/b&gt; claims tables exist in schema only (no code on this branch)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#9673A6;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="data_external">
+          <mxGeometry x="30" y="50" width="500" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="files" value="&lt;b&gt;Private local file storage&lt;/b&gt;&lt;br&gt;&lt;code&gt;ASSURA_STORAGE_ROOT&lt;/code&gt;&lt;br&gt;Key: &lt;code&gt;policies/{rider_id}/{document_id}.{ext}&lt;/code&gt;&lt;br&gt;No public URLs; DB stores only the opaque key" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#9673A6;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="data_external">
+          <mxGeometry x="560" y="50" width="240" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="openrouter" value="&lt;b&gt;OpenRouter API&lt;/b&gt;&lt;br&gt;LLM for page classification and policy summary&lt;br&gt;Key: &lt;code&gt;ASSURA_OPENROUTER_API_KEY&lt;/code&gt;&lt;br&gt;Missing key / invalid output -&gt; typed failure (e.g. &lt;code&gt;llm_not_configured&lt;/code&gt;)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="data_external">
+          <mxGeometry x="820" y="50" width="240" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="ocr_libs" value="&lt;b&gt;Local parsing &amp;amp; OCR&lt;/b&gt;&lt;br&gt;pypdf | pypdfium2 | pytesseract | python-docx | Tesseract binary" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="data_external">
+          <mxGeometry x="1080" y="50" width="160" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="sarvam" value="&lt;b&gt;Sarvam API&lt;/b&gt;&lt;br&gt;Shared voice STT/TTS&lt;br&gt;Key: &lt;code&gt;ASSURA_SARVAM_API_KEY&lt;/code&gt;; missing key -&gt; &lt;code&gt;voice_not_configured&lt;/code&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;fontSize=10;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="data_external">
+          <mxGeometry x="1250" y="50" width="160" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="e_rider" value="HTTP JSON / multipart" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#1F4E79;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.45;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="client_rider" target="middleware">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_postman" value="API collection" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#1F4E79;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.8;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="client_postman" target="middleware">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_tests" value="unit + integration" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#1F4E79;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.15;exitY=1;exitDx=0;exitDy=0;entryX=0.95;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="client_tests" target="middleware">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_mw_scope" value="request context" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#1F4E79;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="middleware" target="scope">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_scope_pol" value="validates rider scope" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#1F4E79;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.3;exitY=1;exitDx=0;exitDy=0;entryX=0.7;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="scope" target="pol_api">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_scope_rec" value="validates rider scope" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#1F4E79;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.85;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="scope" target="rec_api">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_pol_intake" value="upload / retry" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#1F4E79;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="pol_api" target="intake">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_pol_query" value="list / detail / patch / behavior" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#1F4E79;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.75;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="pol_api" target="query">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_intake_queue" value="enqueue PROCESS_DOCUMENT_JOB" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#B45F06;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="intake" target="queue">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_intake_repo" value="persist document + link" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#38761D;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="intake" target="repo">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_query_repo" value="read / write" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#38761D;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="query" target="repo">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_queue_proc" value="lease + retry" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#B45F06;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="queue" target="proc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_proc_extract" value="extract pages" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#B45F06;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="proc" target="extract">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_extract_identity" value="page text" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#B45F06;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="extract" target="identity">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_identity_classifier" value="usable page text" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#B45F06;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="identity" target="classifier">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_classifier_summary" value="validated clauses" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#B45F06;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="classifier" target="summary">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_rec_service" value="generate / fetch" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#C55A11;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="rec_api" target="rec_service">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_service_rank" value="score + rank" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#C55A11;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="rec_service" target="ranker">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_repo_db" value="SQLAlchemy" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#38761D;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.7;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="repo" target="db_port">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_db_pg" value="reads / writes" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#38761D;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.79;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="db_port" target="pg">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_storage_files" value="private objects" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#38761D;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.58;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="storage_port" target="files">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_provider_openrouter" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#6A329F;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.625;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="provider_port" target="openrouter">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_classifier_provider" value="LLM calls" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#6A329F;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.68;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="classifier" target="provider_port">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1050" y="810" />
+              <mxPoint x="1050" y="975" />
+              <mxPoint x="1050" y="1025" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_voice_sarvam" value="STT / TTS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#6A329F;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="voice" target="sarvam">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1515" y="302.5" />
+              <mxPoint x="1515" y="1290" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
