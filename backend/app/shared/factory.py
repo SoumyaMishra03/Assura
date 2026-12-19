@@ -201,7 +201,12 @@ def create_app(
             allow_origins=settings.cors_origins,
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "PATCH"],
-            allow_headers=["Content-Type", "X-Rider-Id", "X-Request-Id"],
+            allow_headers=[
+                "Content-Type",
+                "Idempotency-Key",
+                "X-Rider-Id",
+                "X-Request-Id",
+            ],
         )
 
     register_exception_handlers(app)

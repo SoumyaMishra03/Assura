@@ -1,7 +1,15 @@
 import type {
   ApiProblem,
+  ClaimAssessmentStatus,
+  ClaimCorrection,
+  ClaimDetail,
+  ClaimIntake,
+  ClaimIntakeRequest,
+  ClaimLog,
   BehaviorProfile,
   DocumentStatus,
+  EvidenceType,
+  EvidenceUpload,
   PolicyDetail,
   PolicyList,
   RecommendationRun,
@@ -102,6 +110,54 @@ export const api = {
       { method: "POST", body },
     );
   },
+  claimIntake: (payload: ClaimIntakeRequest, idempotencyKey: string) =>
+    request<ClaimIntake>("/claims/intake", {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(payload),
+    }),
+  voiceClaimIntake: (file: File, languageCode: string, idempotencyKey: string) => {
+    const body = new FormData();
+    body.set("language_code", languageCode);
+    body.set("file", file);
+    return request<ClaimIntake>("/claims/intake/voice", {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body,
+    });
+  },
+  claim: (claimId: string) =>
+    request<ClaimDetail>(`/claims/${encodeURIComponent(claimId)}`),
+  correctClaim: (claimId: string, correction: ClaimCorrection) =>
+    request<ClaimDetail>(`/claims/${encodeURIComponent(claimId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(correction),
+    }),
+  uploadClaimEvidence: (
+    claimId: string,
+    evidenceType: EvidenceType,
+    file: File,
+    description?: string,
+  ) => {
+    const body = new FormData();
+    body.set("evidence_type", evidenceType);
+    body.set("file", file);
+    if (description?.trim()) body.set("description", description.trim());
+    return request<EvidenceUpload>(`/claims/${encodeURIComponent(claimId)}/evidence`, {
+      method: "POST",
+      body,
+    });
+  },
+  assessClaim: (claimId: string) =>
+    request<ClaimAssessmentStatus>(`/claims/${encodeURIComponent(claimId)}/assess`, {
+      method: "POST",
+    }),
+  claimReadiness: (claimId: string) =>
+    request<ClaimAssessmentStatus>(`/claims/${encodeURIComponent(claimId)}/readiness`),
+  logClaim: (claimId: string) =>
+    request<ClaimLog>(`/claims/${encodeURIComponent(claimId)}/log`, {
+      method: "POST",
+    }),
   synthesize: async (text: string, languageCode: string) => {
     const response = await fetch(`${API_ROOT}/voice/syntheses`, {
       method: "POST",

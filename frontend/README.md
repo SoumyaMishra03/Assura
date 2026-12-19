@@ -1,17 +1,19 @@
 # Assura frontend
 
-The Assura frontend is a mobile-first React + TypeScript application built
-around **The People's Insurance Desk** visual direction: warm paper, dark
-printing ink, vermilion stamps, ticket-like policy records, clear source notes,
-and editorial typography.
+The mobile-first React + TypeScript application follows **The People's
+Insurance Desk** visual direction: warm paper, dark printing ink, vermilion
+stamps, ticket-like policy records, clear source notes, and editorial
+typography.
 
 ## Run locally
 
-Requirements: Node.js 20+ and the Assura backend (optional for preview mode).
+Requirements: Node.js 20+ and the Assura backend. Start the backend on port
+`8000` first; setup and database instructions are in
+[`../backend/README.md`](../backend/README.md).
 
 ```powershell
 cd frontend
-npm install
+npm ci
 Copy-Item .env.example .env
 npm run dev
 ```
@@ -25,47 +27,78 @@ VITE_API_BASE_URL=http://localhost:8000
 VITE_RIDER_ID=10000000-0000-4000-8000-000000000001
 ```
 
-For API-backed use, run the FastAPI service on `VITE_API_BASE_URL` and allow
-`http://localhost:5173` in its CORS origins. The API uses the prototype
-`X-Rider-Id` header; this is not production authentication.
+In `backend/.env`, allow the local Vite origins. The committed backend example
+already includes these values:
 
-Without a reachable API the app enters **Preview mode**, showing sample policy
-records clearly labelled as illustrative. API actions show errors rather than
-pretending changes were saved.
+```dotenv
+ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
+```
 
-## What is represented
+Restart the backend after changing CORS settings. CORS is restricted to the
+configured origins and permits the `Idempotency-Key` header needed by claim
+intake. Requests use `X-Rider-Id`, which is a prototype scope header, not
+production authentication.
 
-### Connected to existing backend routes
+If the API is unavailable, policy screens may show clearly labelled synthetic
+sample records. Claim actions are never simulated or shown as saved when a
+write fails.
 
-- Health / API availability check.
-- Policy register list, policy detail, category completeness, source clause
-  text, document/page/extraction references, and summaries.
+## Connected workflows
+
+### Component 1: Policy Desk
+
+- Health/readiness checks, rider-scoped policy list, policy detail, category
+  completeness, source clauses, document/page provenance, and summaries.
 - Multipart policy upload, processing status polling, and retry after failure.
-- Behaviour profile load/save and deterministic recommendation generation.
-- Shared voice transcription for an uploaded audio note and speech synthesis
-  for policy summaries.
+- Behaviour profile load/save and recommendation generation.
+- Shared voice transcription and speech synthesis for policy summaries.
 
-Requests send `X-Rider-Id` and use the existing `/api/v1` routes. See
-`backend/README.md` in the integrated backend branch for the canonical API
-contracts and Postman collection.
+### Component 2: ClaimGuard
 
-### Clearly marked ClaimGuard frontend preview
+- Text incident intake and direct audio intake through
+  `/api/v1/claims/intake/voice`.
+- Persisted claim ID/status, extracted profile, missing details, follow-up
+  questions, and corrections restricted to supported backend fields.
+- Evidence upload for PDF, DOCX, JPG/JPEG, PNG, JSON, and TXT, with verification
+  metadata and the server-driven checklist.
+- Queued assessment polling and a versioned report with supporting/weakening
+  factors, risks, suggested actions, policy fit rationale, and page citations.
+- Explicit confirmation before local logging in Assura.
 
-ClaimGuard, Evidence, and Reports explain the documented Component 2 flow and
-its expected fields, evidence types, states, report contents, and local logging
-boundary. The backend branch now includes claim intake, evidence upload,
-assessment, readiness, and local logging routes, but these frontend screens do
-not call them yet. They are descriptive previews, not an interactive or
-persistent claims workflow. They do not create claim records, make coverage
-decisions, or contact an insurer.
+Claim descriptions, transcripts, and the active claim are held in page memory
+only; they are not placed in URLs or browser local storage. The active workflow
+is retained while navigating within the app, but a full page refresh does not
+restore the selected claim because the backend does not expose a claim-list
+route.
 
-The voice-note control calls the shared transcription route with a selected
-language. Its transcript is displayed only in the browser and is not parsed or
-stored as a claim.
+Direct voice intake sends audio to the claim endpoint for transcription and
+profile extraction. A separate **Transcribe only** action uses the shared
+voice-transcription route; its transcript is displayed in the browser and is
+not saved as a claim. Voice intake requires a Sarvam key. Text intake and
+readiness assessment require an OpenRouter key. Consent, provider, quota,
+network, and validation errors are shown without claiming the write succeeded.
 
-## Build checks
+Readiness is an AI-assisted preparation report, not coverage adjudication,
+legal advice, or a guarantee. Policy fit scores are relative fit indices, not
+approval likelihoods. Evidence uploads begin unverified. “Unknown” does not
+mean “not covered.” Local logging creates an Assura record only; it never
+submits to an insurer, broker, or payment provider.
+
+The API contracts and Postman collection are documented in
+[`../backend/README.md`](../backend/README.md).
+
+## Tests and build
+
+Run the frontend checks from `frontend/`:
 
 ```powershell
+npm test -- --run
+npm run test:watch
 npm run typecheck
 npm run build
 ```
+
+Vitest/jsdom and React Testing Library cover the API client, representative
+policy and recommendation screens, claim text/voice intake, evidence,
+readiness polling, error states, and local-only logging. The tests mock
+`fetch`; live provider credentials are not needed.

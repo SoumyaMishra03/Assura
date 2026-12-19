@@ -3,7 +3,6 @@
 Assura is a backend prototype assistant for delivery riders. It helps riders
 understand their insurance policies and recommendations (Component 1), and
 prepare and locally log claims with evidence and policy matching (Component 2).
-There is no frontend yet.
 
 ## Repository contents
 
@@ -12,6 +11,9 @@ There is no frontend yet.
   `app/shared/`, plus migrations, tests, and an importable Component 1 Postman
   collection. See [`backend/README.md`](backend/README.md) for the full API,
   configuration, and test reference.
+- `frontend/` — React + TypeScript web application for the policy desk and the
+  integrated ClaimGuard workflow. See [`frontend/README.md`](frontend/README.md)
+  for local setup, browser testing, and UI test commands.
 - [`backend/app/component1/README.md`](backend/app/component1/README.md) —
   Component 1 architecture, flows, API surface, ranking formula, and guardrails;
   editable draw.io diagram at
@@ -206,9 +208,41 @@ requests with synthetic seeded IDs. Component 2 routes are documented in
 Swagger UI and the Component 2 README. See the Postman section of
 [`backend/README.md`](backend/README.md#testing-with-postman).
 
+## Run the integrated frontend
+
+Start the backend on `http://localhost:8000` as described above. Confirm
+`backend/.env` allows both local Vite origins:
+
+```dotenv
+ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
+```
+
+Then run the frontend from a second PowerShell terminal:
+
+```powershell
+cd frontend
+npm ci
+Copy-Item .env.example .env
+npm run dev
+```
+
+Open `http://localhost:5173`. Component 1 uses the live API for policies,
+behaviour, recommendations, and shared voice. Component 2 supports text and
+direct voice intake, claim corrections, evidence uploads, readiness polling,
+and explicit local-only logging. Claim data is not simulated when the API is
+unavailable. Local logging never submits to an insurer.
+
+Run frontend checks from `frontend/`:
+
+```powershell
+npm test -- --run
+npm run typecheck
+npm run build
+```
+
 ## Scope and guardrails
 
-- Backend only; no frontend or insurer claim submission.
+- Prototype frontend and backend; no insurer claim submission.
 - Rider-scoped access: resources outside the rider's scope return `404`.
 - Policy clauses keep exact original wording plus document/page provenance, and
   all nine categories return an explicit `Not found in provided documents`

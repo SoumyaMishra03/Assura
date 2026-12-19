@@ -20,6 +20,7 @@ from app.shared.core.errors import (
 )
 from app.shared.core.logging import JsonFormatter, configure_logging
 from app.shared.core.middleware import RequestContextMiddleware
+from app.shared.providers.fakes import FakeVoiceProvider
 from app.shared.deps import (
     ensure_rider_scope,
     get_optional_rider_header,
@@ -366,6 +367,56 @@ def test_readiness_reports_degraded_components(app):
     finally:
         app.state.storage = original_storage
         app.state.session_factory = original_factory
+
+
+def test_cors_allows_configured_frontend_and_idempotency_header(
+    settings,
+    session_factory,
+    memory_storage,
+    stub_extractor,
+    fake_openrouter,
+):
+    from app.shared.factory import create_app
+
+    frontend_origin = "http://localhost:5173"
+    cors_settings = settings.model_copy(update={"cors_origins": [frontend_origin]})
+    cors_app = create_app(
+        cors_settings,
+        session_factory=session_factory,
+        storage=memory_storage,
+        extractor=stub_extractor,
+        openrouter=fake_openrouter,
+        voice_provider=FakeVoiceProvider(),
+        inline_jobs=True,
+        run_worker=False,
+    )
+
+    with TestClient(cors_app) as cors_client:
+        preflight = cors_client.options(
+            "/api/v1/claims/intake",
+            headers={
+                "Origin": frontend_origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": (
+                    "content-type,idempotency-key,x-rider-id"
+                ),
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers["access-control-allow-origin"] == frontend_origin
+        allowed_headers = preflight.headers["access-control-allow-headers"].lower()
+        assert "idempotency-key" in allowed_headers
+        assert "x-rider-id" in allowed_headers
+
+        blocked_origin = cors_client.options(
+            "/api/v1/claims/intake",
+            headers={
+                "Origin": "https://untrusted.example",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "idempotency-key",
+            },
+        )
+        assert blocked_origin.status_code == 400
 
 
 def test_local_storage_roundtrip_overwrite_and_delete(tmp_path):

@@ -153,6 +153,193 @@ export interface RecommendationRun {
   items: RecommendationItem[];
 }
 
+export type IncidentType =
+  | "accident"
+  | "hospitalization"
+  | "bandh"
+  | "severe_weather"
+  | "breakdown"
+  | "other";
+
+export type EvidenceType =
+  | "photo"
+  | "medical_bill"
+  | "fir"
+  | "platform_shift_log"
+  | "weather_record"
+  | "repair_receipt"
+  | "other";
+
+export type ClaimStatus =
+  | "draft"
+  | "intake"
+  | "evidence_needed"
+  | "ready_for_review"
+  | "logged"
+  | "closed";
+
+export type AssessmentStatus =
+  | "not_started"
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "stale";
+
+export type DecimalValue = number | string;
+
+export interface ClaimProfile {
+  incident_type: IncidentType;
+  incident_summary: string;
+  incident_at: string | null;
+  incident_location: string | null;
+  latitude: DecimalValue | null;
+  longitude: DecimalValue | null;
+  estimated_income_loss_inr: DecimalValue | null;
+  injury_or_damage: string[];
+  involved_parties: string[];
+  work_context: string | null;
+  evidence_available: string[];
+  missing_details: string[];
+  follow_up_questions: string[];
+}
+
+export interface ClaimIntakeRequest {
+  description: string;
+  source_channel: "text" | "voice" | "mixed";
+  language_code: string;
+}
+
+export interface ClaimIntake {
+  claim_id: string;
+  rider_id: string;
+  status: ClaimStatus;
+  source_channel: "text" | "voice" | "mixed";
+  voice_session_id: string | null;
+  profile: ClaimProfile;
+  duplicate: boolean;
+  disclaimer: string;
+}
+
+export interface ClaimCorrection {
+  incident_type?: IncidentType | null;
+  incident_summary?: string | null;
+  incident_at?: string | null;
+  incident_location?: string | null;
+  latitude?: DecimalValue | null;
+  longitude?: DecimalValue | null;
+  estimated_income_loss_inr?: DecimalValue | null;
+  injury_or_damage?: string[] | null;
+  involved_parties?: string[] | null;
+  work_context?: string | null;
+  evidence_available?: string[] | null;
+}
+
+export interface ClaimEvidence {
+  evidence_id: string;
+  evidence_type: EvidenceType;
+  original_filename: string;
+  description: string | null;
+  verification_status: "pending" | "accepted" | "needs_review" | "rejected";
+  uploaded_at: string;
+}
+
+export interface EvidenceChecklistItem {
+  evidence_type: EvidenceType;
+  status: "missing" | "not_provided" | "provided" | "not_required" | "unknown";
+  required: boolean;
+  rationale: string;
+  source_clause_id: string | null;
+}
+
+export interface ClaimDetail {
+  claim_id: string;
+  rider_id: string;
+  incident_type: IncidentType;
+  status: ClaimStatus;
+  source_channel: "text" | "voice" | "mixed";
+  rider_description: string;
+  incident_summary: string | null;
+  incident_at: string | null;
+  incident_location: string | null;
+  latitude: DecimalValue | null;
+  longitude: DecimalValue | null;
+  estimated_income_loss_inr: DecimalValue | null;
+  profile: ClaimProfile;
+  evidence: ClaimEvidence[];
+  reported_at: string;
+  logged_at: string | null;
+  assessment_status: AssessmentStatus;
+}
+
+export interface EvidenceUpload {
+  evidence: ClaimEvidence;
+  duplicate: boolean;
+  checklist: EvidenceChecklistItem[];
+}
+
+export interface ClauseCitation {
+  clause_id: string;
+  category: string;
+  excerpt: string;
+  document_id: string;
+  document_name: string;
+  page_number: number;
+  extraction_method: string | null;
+  extraction_confidence: DecimalValue | null;
+}
+
+export interface ClaimPolicyAssessment {
+  assessment_id: string;
+  policy_id: string;
+  rank: number;
+  version: number;
+  fit_score: DecimalValue;
+  fit_score_label: string;
+  outcome: "potential_match" | "uncertain" | "unlikely";
+  is_recommended: boolean;
+  rationale: string;
+  supporting_factors: string[];
+  weakening_factors: string[];
+  citations: ClauseCitation[];
+  disclaimer: string;
+}
+
+export interface ClaimReadinessReport {
+  report_id: string;
+  version: number;
+  readiness_band:
+    | "needs_information"
+    | "potentially_ready_for_review"
+    | "no_matching_policy";
+  supporting_factors: string[];
+  weakening_factors: string[];
+  potential_rejection_risks: string[];
+  missing_evidence: EvidenceChecklistItem[];
+  recommended_actions: string[];
+  assessments: ClaimPolicyAssessment[];
+  report_text: string;
+  created_at: string;
+  disclaimer: string;
+}
+
+export interface ClaimAssessmentStatus {
+  claim_id: string;
+  assessment_status: AssessmentStatus;
+  job_id: string | null;
+  report: ClaimReadinessReport | null;
+}
+
+export interface ClaimLog {
+  claim_id: string;
+  status: "logged";
+  logged_at: string;
+  report_version: number | null;
+  selected_policy_rationale: string | null;
+  caveats: string[];
+  disclaimer: string;
+}
+
 export interface ApiProblem {
   error?: {
     code?: string;

@@ -114,6 +114,18 @@ All settings use the `ASSURA_` prefix and are read from the environment or
 | Sarvam | `ASSURA_SARVAM_API_KEY`, `ASSURA_SARVAM_BASE_URL`, `ASSURA_SARVAM_TIMEOUT_SECONDS`, `ASSURA_SARVAM_MIN_CONFIDENCE`, `ASSURA_SARVAM_STT_MODEL`, `ASSURA_SARVAM_TTS_SPEAKER` |
 | Jobs | `ASSURA_JOBS_ENABLED`, `ASSURA_JOB_POLL_INTERVAL_SECONDS`, `ASSURA_JOB_MAX_ATTEMPTS`, `ASSURA_JOB_LEASE_SECONDS`, `ASSURA_JOB_RETRY_BACKOFF_SECONDS` |
 
+For local browser testing, set the allowed Vite origins in `backend/.env` and
+restart the API:
+
+```dotenv
+ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
+```
+
+Only explicitly configured origins are accepted. The CORS middleware allows
+`Content-Type`, `X-Rider-Id`, `X-Request-Id`, and `Idempotency-Key`; the latter
+is required for text and direct-voice claim intake. Do not replace the origin
+list with a wildcard.
+
 ## Authentication and rider scope (prototype)
 
 There is no full auth system in this prototype. Every Component 1 route except

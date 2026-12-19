@@ -1,7 +1,6 @@
 import {
   ArrowLeft,
   ArrowRight,
-  AudioLines,
   BookOpen,
   Check,
   ChevronRight,
@@ -12,7 +11,6 @@ import {
   FileText,
   Info,
   LoaderCircle,
-  Mic,
   Plus,
   RefreshCw,
   Search,
@@ -24,12 +22,14 @@ import {
 } from "lucide-react";
 import {
   type FormEvent,
+  type Ref,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { ClaimWorkflow, type ClaimView } from "./claims/ClaimWorkflow";
 import { api, apiOrigin, ApiError, RIDER_ID } from "./api";
 import { DEMO_BEHAVIOR, DEMO_DETAIL, DEMO_POLICIES } from "./demo";
 import scooterRider from "../../img/drawing-man-riding-scooter-with-box-front_349618-44625.avif";
@@ -42,7 +42,7 @@ import type {
 } from "./types";
 
 type View = "desk" | "policies" | "recommendations" | "claim" | "evidence" | "report";
-type Connection = "checking" | "connected" | "offline";
+type Connection = "checking" | "connected" | "degraded" | "offline";
 
 const PRIMARY_NAV: { id: View; label: string; icon: typeof BookOpen }[] = [
   { id: "desk", label: "Dashboard", icon: BookOpen },
@@ -53,24 +53,6 @@ const CLAIM_NAV: { id: View; label: string; icon: typeof BookOpen }[] = [
   { id: "claim", label: "ClaimGuard", icon: ShieldAlert },
   { id: "evidence", label: "Evidence", icon: ClipboardList },
   { id: "report", label: "Reports", icon: FileCheck2 },
-];
-
-const INCIDENT_TYPES = [
-  "Accident",
-  "Hospitalization",
-  "Bandh",
-  "Severe weather",
-  "Breakdown",
-  "Other",
-];
-const EVIDENCE_TYPES = [
-  "Photo",
-  "Medical bill",
-  "FIR",
-  "Platform shift log",
-  "Weather record",
-  "Repair receipt",
-  "Other",
 ];
 
 function cn(...values: (string | false | null | undefined)[]) {
@@ -97,9 +79,17 @@ function formatMoney(value: number | null | undefined) {
   }).format(value);
 }
 
-function ErrorNotice({ error, onDismiss }: { error: string; onDismiss?: () => void }) {
+function ErrorNotice({
+  error,
+  onDismiss,
+  noticeRef,
+}: {
+  error: string;
+  onDismiss?: () => void;
+  noticeRef?: Ref<HTMLDivElement>;
+}) {
   return (
-    <div className="notice notice--error" role="alert">
+    <div ref={noticeRef} className="notice notice--error" role="alert" tabIndex={-1}>
       <CircleAlert size={18} aria-hidden="true" />
       <span>{error}</span>
       {onDismiss && (
@@ -171,6 +161,7 @@ function Button({
 
 function App() {
   const [view, setView] = useState<View>("desk");
+  const [lastClaimView, setLastClaimView] = useState<ClaimView>("claim");
   const [connection, setConnection] = useState<Connection>("checking");
   const [policies, setPolicies] = useState<PolicyListItem[]>(DEMO_POLICIES);
   const [policyTotal, setPolicyTotal] = useState(DEMO_POLICIES.length);
@@ -188,13 +179,11 @@ function App() {
   const [documentStatus, setDocumentStatus] = useState<DocumentStatus | null>(null);
   const [statusDialog, setStatusDialog] = useState(false);
   const [searchText, setSearchText] = useState("");
-  const [caseTranscript, setCaseTranscript] = useState("");
-  const [voiceBusy, setVoiceBusy] = useState(false);
-  const [voiceLanguage, setVoiceLanguage] = useState("en-IN");
   const [profileSaving, setProfileSaving] = useState(false);
   const [recommendationsBusy, setRecommendationsBusy] = useState(false);
   const [audioBusy, setAudioBusy] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const errorNoticeRef = useRef<HTMLDivElement | null>(null);
 
   const loadPolicies = useCallback(async () => {
     try {
@@ -202,11 +191,10 @@ function App() {
       setPolicies(result.items);
       setPolicyTotal(result.total);
       setUsingDemoPolicies(false);
-      setConnection("connected");
       setError("");
       return result.items;
     } catch (reason) {
-      setConnection("offline");
+      if (reason instanceof ApiError && reason.status === 0) setConnection("offline");
       setUsingDemoPolicies(true);
       setPolicies(DEMO_POLICIES);
       setPolicyTotal(DEMO_POLICIES.length);
@@ -230,7 +218,12 @@ function App() {
 
   useEffect(() => {
     void Promise.all([
-      api.live().then(() => setConnection("connected")).catch(() => setConnection("offline")),
+      api
+        .ready()
+        .then((result) => setConnection(result.status === "ok" ? "connected" : "degraded"))
+        .catch((reason) =>
+          setConnection(reason instanceof ApiError && reason.status > 0 ? "degraded" : "offline"),
+        ),
       loadPolicies(),
       loadBehavior(),
     ]);
@@ -241,6 +234,10 @@ function App() {
     const handle = window.setTimeout(() => setToast(""), 3800);
     return () => window.clearTimeout(handle);
   }, [toast]);
+
+  useEffect(() => {
+    if (error) errorNoticeRef.current?.focus();
+  }, [error]);
 
   const openPolicy = async (policyId: string) => {
     setSelectedPolicyId(policyId);
@@ -368,20 +365,6 @@ function App() {
     }
   };
 
-  const transcribe = async (file: File) => {
-    setVoiceBusy(true);
-    setError("");
-    try {
-      const transcript = await api.transcribe(file, voiceLanguage);
-      setCaseTranscript(transcript.text);
-      setToast(`Voice note transcribed in ${transcript.language_code}. It has not been saved as a claim.`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Voice transcription failed.");
-    } finally {
-      setVoiceBusy(false);
-    }
-  };
-
   const filteredPolicies = useMemo(() => {
     const query = searchText.trim().toLowerCase();
     if (!query) return policies;
@@ -397,9 +380,14 @@ function App() {
 
   const navigate = (next: View) => {
     setView(next);
+    if (next === "claim" || next === "evidence" || next === "report") {
+      setLastClaimView(next);
+    }
     setError("");
     if (next === "recommendations") void loadBehavior();
   };
+  const isClaimView = view === "claim" || view === "evidence" || view === "report";
+  const claimView = isClaimView ? (view as ClaimView) : lastClaimView;
 
   return (
     <div className="app-shell">
@@ -425,20 +413,19 @@ function App() {
           ))}
         </nav>
 
-        <div className="sidebar__rule"><span>CLAIMGUARD · UI PREVIEW</span><span className="rule-line" /></div>
-        <nav className="nav-list" aria-label="ClaimGuard preview screens">
+        <div className="sidebar__rule"><span>CLAIMGUARD · LIVE WORKFLOW</span><span className="rule-line" /></div>
+        <nav className="nav-list" aria-label="Claim preparation">
           {CLAIM_NAV.map(({ id, label, icon: Icon }) => (
-            <button key={id} className={cn("nav-item nav-item--preview", view === id && "is-active")} onClick={() => navigate(id)}>
+            <button key={id} className={cn("nav-item", view === id && "is-active")} onClick={() => navigate(id)}>
               <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
               <span>{label}</span>
-              <span className="nav-status">PREVIEW</span>
             </button>
           ))}
         </nav>
 
         <div className="sidebar__bottom">
           <div className="pilot-mark"><span className="pilot-mark__dot" /> COMPONENT 1 · POLICY DESK</div>
-          <p>Component 2 claim routes exist on the backend branch; these frontend screens do not call them yet.</p>
+          <p>Policy understanding and claim preparation use the configured Assura API.</p>
         </div>
       </aside>
 
@@ -447,21 +434,37 @@ function App() {
           <div className="breadcrumb"><span>ASSURA</span><ChevronRight size={13} aria-hidden="true" /><strong>{viewLabel(view)}</strong></div>
           <div className="topbar__actions">
             <span className={cn("connection-pill", connection === "connected" ? "connection-pill--up" : "connection-pill--down")}>
-              <i />{connection === "connected" ? "API connected" : connection === "checking" ? "Checking API" : "Preview mode"}
+              <i />
+              {connection === "connected"
+                ? "API ready"
+                : connection === "degraded"
+                  ? "API degraded"
+                  : connection === "checking"
+                    ? "Checking API"
+                    : "API unavailable"}
             </span>
             <span className="topbar__rider"><span className="avatar avatar--small">R</span><span>Rider · {RIDER_ID.slice(0, 8)}</span></span>
           </div>
         </header>
 
         <main id="main-content" className="main-content">
-          {connection === "offline" && (
+          {(connection === "offline" || connection === "degraded") && (
             <div className="mode-banner" role="status">
               <Info size={15} aria-hidden="true" />
-              <span><b>Preview mode.</b> Showing clearly labelled sample records; connect the API to load or save your own policy data.</span>
+              <span>
+                <b>{connection === "degraded" ? "API degraded." : "API unavailable."}</b>{" "}
+                Policy pages may show labelled sample records; claim changes are never simulated.
+              </span>
               <span className="mono">{apiOrigin()}</span>
             </div>
           )}
-          {error && <ErrorNotice error={error} onDismiss={() => setError("")} />}
+          {error && (
+            <ErrorNotice
+              error={error}
+              noticeRef={errorNoticeRef}
+              onDismiss={() => setError("")}
+            />
+          )}
 
           {view === "desk" && (
             <Dashboard
@@ -504,19 +507,15 @@ function App() {
               recommendationsBusy={recommendationsBusy}
             />
           )}
-          {view === "claim" && (
-            <ClaimDesk
+          <div className="claim-workflow-host" hidden={!isClaimView}>
+            <ClaimWorkflow
+              view={claimView}
+              active={isClaimView}
               onNavigate={navigate}
-              transcript={caseTranscript}
-              onTranscribe={transcribe}
-              busy={voiceBusy}
-              language={voiceLanguage}
-              onLanguage={setVoiceLanguage}
-              onClearTranscript={() => setCaseTranscript("")}
+              onError={setError}
+              onToast={setToast}
             />
-          )}
-          {view === "evidence" && <EvidenceRegister />}
-          {view === "report" && <AssessmentReport />}
+          </div>
         </main>
         <footer className="workspace-footer">
           <span>ASSURA · POLICY UNDERSTANDING & CLAIM PREPARATION</span>
@@ -569,9 +568,9 @@ function viewLabel(view: View) {
     desk: "Dashboard",
     policies: "My policies",
     recommendations: "Cover options",
-    claim: "ClaimGuard · preview",
-    evidence: "Evidence · preview",
-    report: "Reports · preview",
+    claim: "ClaimGuard",
+    evidence: "Evidence",
+    report: "Reports",
   };
   return labels[view];
 }
@@ -613,9 +612,9 @@ function Dashboard({
         <div className="hero-claim">
           <span className="hero-claim__index mono">CLAIMGUARD / COMPONENT 2</span>
           <h2>Something<br />happened?</h2>
-          <p>Claim intake and readiness routes exist on the backend branch. This screen is a preview and does not call those APIs.</p>
-          <Button variant="ink" onClick={() => onNavigate("claim")}>View claim flow <ArrowRight size={16} aria-hidden="true" /></Button>
-          <StatusStamp tone="yellow">PLANNED · NOT CONNECTED</StatusStamp>
+          <p>Prepare an incident record, organize evidence, and review a source-cited readiness report.</p>
+          <Button variant="ink" onClick={() => onNavigate("claim")}>Start claim preparation <ArrowRight size={16} aria-hidden="true" /></Button>
+          <StatusStamp tone="green">CONNECTED WORKFLOW</StatusStamp>
         </div>
       </section>
 
@@ -652,7 +651,7 @@ function Dashboard({
           )}
         </section>
         <section className="claim-overview">
-          <div className="section-label-row"><div><p className="eyebrow">COMPONENT 2 / CLAIM PREPARATION</p><h2 className="serif-heading">ClaimGuard flow</h2></div><StatusStamp tone="yellow">PLANNED</StatusStamp></div>
+          <div className="section-label-row"><div><p className="eyebrow">COMPONENT 2 / CLAIM PREPARATION</p><h2 className="serif-heading">ClaimGuard flow</h2></div><StatusStamp tone="green">CONNECTED</StatusStamp></div>
           <ol className="claim-overview__steps">
             <li><b>01</b><span>Describe an incident by text or voice</span></li>
             <li><b>02</b><span>Collect evidence and show what is missing</span></li>
@@ -660,8 +659,8 @@ function Dashboard({
             <li><b>04</b><span>Review a versioned readiness report</span></li>
             <li><b>05</b><span>Log a claim package locally in Assura</span></li>
           </ol>
-          <p className="claim-overview__notice"><Info size={15} aria-hidden="true" /> Planned flow only. No claim data is created or sent to an insurer.</p>
-          <Button variant="outline" onClick={() => onNavigate("claim")}>View documented flow <ArrowRight size={16} aria-hidden="true" /></Button>
+          <p className="claim-overview__notice"><Info size={15} aria-hidden="true" /> Claims are prepared and logged locally in Assura; they are not sent to an insurer.</p>
+          <Button variant="outline" onClick={() => onNavigate("claim")}>Open ClaimGuard <ArrowRight size={16} aria-hidden="true" /></Button>
         </section>
       </div>
 
@@ -940,147 +939,6 @@ function Recommendations({
 
 function PercentField({ label, value, onChange }: { label: string; value: number; onChange: (value: string) => void }) {
   return <label className="field"><span>{label}<small>PERCENT</small></span><div className="input-suffix"><input type="number" min="0" max="100" step="1" value={value} onChange={(event) => onChange(event.target.value)} required /><b>%</b></div></label>;
-}
-
-function PreviewNotice() {
-  return (
-    <div className="preview-notice">
-      <span className="preview-notice__seal"><Info size={18} aria-hidden="true" /></span>
-      <div><b>Backend API available · frontend not integrated</b><p>Claim intake, evidence, assessment, readiness and local-log routes are implemented on the backend branch, but this frontend does not call them. This screen is descriptive and does not create or change claim records.</p></div>
-      <StatusStamp tone="yellow">UI PREVIEW</StatusStamp>
-    </div>
-  );
-}
-
-function ClaimDesk({
-  onNavigate,
-  transcript,
-  onTranscribe,
-  busy,
-  language,
-  onLanguage,
-  onClearTranscript,
-}: {
-  onNavigate: (view: View) => void;
-  transcript: string;
-  onTranscribe: (file: File) => void;
-  busy: boolean;
-  language: string;
-  onLanguage: (language: string) => void;
-  onClearTranscript: () => void;
-}) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  return (
-    <div className="page page--claim">
-      <SectionHeading eyebrow="COMPONENT 2 / CLAIMS INTAKE & READINESS" title="ClaimGuard" description="The backend includes claim preparation routes. This frontend shows the documented flow but does not yet integrate with those endpoints." />
-      <PreviewNotice />
-      <div className="claim-plan">
-        <aside className="claim-plan__rail">
-          <span className="eyebrow">CLAIMGUARD / FLOW</span>
-          <h2>From incident<br />to a prepared<br />local file.</h2>
-          <p>Planned claim states: draft, intake, evidence-needed, ready-for-review, logged, and closed.</p>
-          <ol className="claim-plan__steps">
-            <li><b>01</b><span>Incident intake</span></li>
-            <li><b>02</b><span>Evidence checklist</span></li>
-            <li><b>03</b><span>Policy comparison</span></li>
-            <li><b>04</b><span>Readiness report</span></li>
-            <li><b>05</b><span>Local claim log</span></li>
-          </ol>
-        </aside>
-        <div className="claim-plan__content">
-          <section className="claim-plan__section">
-            <p className="eyebrow">01 / INCIDENT INTAKE · PLANNED</p>
-            <h3>Tell Assura what happened.</h3>
-            <p>The documented flow accepts text or a voice transcript, extracts structured details, asks follow-up questions for missing information, and lets the rider correct those details before assessment.</p>
-            <div className="incident-type-list" aria-label="Documented incident types">
-              {INCIDENT_TYPES.map((type) => <span key={type}>{type}</span>)}
-            </div>
-            <div className="claim-fields">
-              {[
-                "Date and time",
-                "Location",
-                "What happened",
-                "Injury or damage",
-                "People involved",
-                "Work / shift context",
-                "Estimated earnings impact",
-                "Evidence already available",
-              ].map((field) => <div key={field}><span>{field}</span><StatusStamp tone="ink">INTAKE FIELD</StatusStamp></div>)}
-            </div>
-            <div className="case-voice">
-              <div className="case-voice__copy"><p className="eyebrow">SHARED VOICE SERVICE / AVAILABLE</p><h3>Transcribe a voice note</h3><p>This calls the shared speech-to-text route. It does not create a claim or parse the transcript into an incident profile.</p></div>
-              <div className="case-voice__controls">
-                <label className="voice-language">Voice note language<select value={language} onChange={(event) => onLanguage(event.target.value)}><option value="en-IN">English (India)</option><option value="hi-IN">Hindi</option><option value="kn-IN">Kannada</option><option value="ta-IN">Tamil</option><option value="te-IN">Telugu</option></select></label>
-                <input ref={inputRef} className="visually-hidden" type="file" aria-label="Choose a voice note audio file" accept="audio/*,.wav,.mp3,.m4a,.webm" onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) onTranscribe(file);
-                  event.currentTarget.value = "";
-                }} />
-                <Button variant="red" onClick={() => inputRef.current?.click()} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}{busy ? "Transcribing…" : "Choose a voice note"}</Button>
-              </div>
-              {transcript && <div className="transcript-slip"><div><AudioLines size={17} aria-hidden="true" /><span className="eyebrow">TRANSCRIPT / NOT SAVED</span></div><p>{transcript}</p><button className="text-button" onClick={onClearTranscript}>Clear transcript</button></div>}
-            </div>
-          </section>
-          <section className="claim-plan__section">
-            <p className="eyebrow">02–05 / EVIDENCE, MATCHING, REPORT, LOCAL LOG</p>
-            <h3>Prepare, then log in Assura.</h3>
-            <p>The planned service checks rider-owned policies against the reported incident, records supporting and weakening factors with policy citations, lists missing evidence and next actions, and preserves report versions when the rider adds evidence or corrects details.</p>
-            <div className="claim-plan__boundary"><ShieldAlert size={17} aria-hidden="true" /><span>A logged claim is an Assura record only. No insurer, broker or payment submission is part of this prototype.</span></div>
-          </section>
-          <nav className="claim-plan__related" aria-label="Related planned ClaimGuard screens">
-            <p className="eyebrow">RELATED PLANNED SCREENS</p>
-            <Button variant="outline" onClick={() => onNavigate("evidence")}>Evidence checklist <ArrowRight size={16} aria-hidden="true" /></Button>
-            <Button variant="outline" onClick={() => onNavigate("report")}>Readiness report outline <ArrowRight size={16} aria-hidden="true" /></Button>
-          </nav>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function EvidenceRegister() {
-  return (
-    <div className="page page--evidence">
-      <SectionHeading eyebrow="COMPONENT 2 / EVIDENCE INTAKE" title="Evidence register" description="The planned checklist is driven by incident type and policy requirements. No evidence is uploaded or stored in this preview." />
-      <PreviewNotice />
-      <div className="evidence-plan">
-        <section className="evidence-plan__types">
-          <p className="eyebrow">DOCUMENTED EVIDENCE TYPES</p>
-          <h2 className="serif-heading">A checklist, not a blanket rule.</h2>
-          <p>Examples listed in the project plan. Which items apply should depend on the incident and the rider's policy.</p>
-          <ul>{EVIDENCE_TYPES.map((type) => <li key={type}><FileText size={17} aria-hidden="true" />{type}</li>)}</ul>
-        </section>
-        <section className="evidence-plan__states">
-          <p className="eyebrow">PLANNED STATUS DISTINCTIONS</p>
-          <div><StatusStamp tone="red">MISSING</StatusStamp><p>Required information or evidence is not present.</p></div>
-          <div><StatusStamp tone="yellow">NOT PROVIDED</StatusStamp><p>No item has been supplied yet; this is not a verification result.</p></div>
-          <div><StatusStamp tone="ink">NOT REQUIRED / UNKNOWN</StatusStamp><p>The checklist does not establish whether an item is required.</p></div>
-          <div className="evidence-plan__warning"><Info size={17} aria-hidden="true" /><p>An uploaded file would retain its timestamp, source filename, description and verification state. Uploading would not mean it is verified.</p></div>
-        </section>
-      </div>
-    </div>
-  );
-}
-
-function AssessmentReport() {
-  return (
-    <div className="page page--report">
-      <SectionHeading eyebrow="COMPONENT 2 / POLICY MATCHING & READINESS" title="Readiness report" description="The documented assessment compares a rider's incident against their uploaded policies and keeps its supporting sources visible." />
-      <PreviewNotice />
-      <article className="report-plan">
-        <header><span className="eyebrow">PLANNED REPORT / CONTENTS</span><h2 className="serif-heading">Evidence-backed, versioned, and clear about uncertainty.</h2></header>
-        <div className="report-plan__grid">
-          <section><span>01</span><h3>Policy match</h3><p>Shortlisted rider-owned policies, checked against policy period and the reported incident.</p></section>
-          <section><span>02</span><h3>Terms and sources</h3><p>Relevant coverage, exclusions, eligibility, waiting periods, limits, conditions and required evidence with clause/page citations.</p></section>
-          <section><span>03</span><h3>Assessment factors</h3><p>Supporting and weakening factors, fit rationale, and potential rejection risks; no binding coverage decision.</p></section>
-          <section><span>04</span><h3>Missing evidence</h3><p>Evidence gaps and recommended next actions, distinguishing unknown or unprovided items from confirmed requirements.</p></section>
-          <section><span>05</span><h3>Report versions</h3><p>New evidence or corrected incident details would produce a new report version while preserving earlier versions.</p></section>
-          <section><span>06</span><h3>Local claim log</h3><p>After required intake is complete, the package can be logged in Assura. It is not sent to an insurer.</p></section>
-        </div>
-        <footer><Info size={17} aria-hidden="true" /><p>No readiness assessment or score is generated here. Any future percentage would be labelled illustrative, not actuarially validated, and not an insurer decision or guarantee.</p></footer>
-      </article>
-    </div>
-  );
 }
 
 function UploadDialog({
