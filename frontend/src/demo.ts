@@ -127,5 +127,3 @@ export const DEMO_BEHAVIOR: BehaviorProfile = {
   monthly_bandh_exposure: 1,
   profile_source: "synthetic_demo",
 };
-
-\n

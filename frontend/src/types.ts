@@ -161,5 +161,3 @@ export interface ApiProblem {
     details?: unknown;
   };
 }
-
-\n

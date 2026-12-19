@@ -1181,5 +1181,3 @@ function StatusDialog({
 }
 
 export default App;
-
-\n

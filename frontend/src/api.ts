@@ -136,5 +136,3 @@ export const api = {
 export function apiOrigin() {
   return API_ORIGIN;
 }
-
-\n

@@ -69,5 +69,3 @@ stored as a claim.
 npm run typecheck
 npm run build
 ```
-
-\n
