@@ -425,20 +425,20 @@ function App() {
           ))}
         </nav>
 
-        <div className="sidebar__rule"><span>CLAIMGUARD · PLANNED</span><span className="rule-line" /></div>
-        <nav className="nav-list" aria-label="Planned ClaimGuard screens">
+        <div className="sidebar__rule"><span>CLAIMGUARD · UI PREVIEW</span><span className="rule-line" /></div>
+        <nav className="nav-list" aria-label="ClaimGuard preview screens">
           {CLAIM_NAV.map(({ id, label, icon: Icon }) => (
             <button key={id} className={cn("nav-item nav-item--preview", view === id && "is-active")} onClick={() => navigate(id)}>
               <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
               <span>{label}</span>
-              <span className="nav-status">PLANNED</span>
+              <span className="nav-status">PREVIEW</span>
             </button>
           ))}
         </nav>
 
         <div className="sidebar__bottom">
           <div className="pilot-mark"><span className="pilot-mark__dot" /> COMPONENT 1 · POLICY DESK</div>
-          <p>Policy and voice routes are available in the documented API. Claim intake, evidence and readiness routes are not implemented here.</p>
+          <p>Component 2 claim routes exist on the backend branch; these frontend screens do not call them yet.</p>
         </div>
       </aside>
 
@@ -569,9 +569,9 @@ function viewLabel(view: View) {
     desk: "Dashboard",
     policies: "My policies",
     recommendations: "Cover options",
-    claim: "ClaimGuard · planned",
-    evidence: "Evidence · planned",
-    report: "Reports · planned",
+    claim: "ClaimGuard · preview",
+    evidence: "Evidence · preview",
+    report: "Reports · preview",
   };
   return labels[view];
 }
@@ -613,7 +613,7 @@ function Dashboard({
         <div className="hero-claim">
           <span className="hero-claim__index mono">CLAIMGUARD / COMPONENT 2</span>
           <h2>Something<br />happened?</h2>
-          <p>Claim intake and readiness are described in the project plan, but the claims API is not connected.</p>
+          <p>Claim intake and readiness routes exist on the backend branch. This screen is a preview and does not call those APIs.</p>
           <Button variant="ink" onClick={() => onNavigate("claim")}>View claim flow <ArrowRight size={16} aria-hidden="true" /></Button>
           <StatusStamp tone="yellow">PLANNED · NOT CONNECTED</StatusStamp>
         </div>
@@ -946,8 +946,8 @@ function PreviewNotice() {
   return (
     <div className="preview-notice">
       <span className="preview-notice__seal"><Info size={18} aria-hidden="true" /></span>
-      <div><b>Documented flow · not connected</b><p>The claims, evidence, assessment, readiness and local-log routes are not present in the current backend. This screen describes the planned experience; it does not create or change claim records.</p></div>
-      <StatusStamp tone="yellow">PLANNED</StatusStamp>
+      <div><b>Backend API available · frontend not integrated</b><p>Claim intake, evidence, assessment, readiness and local-log routes are implemented on the backend branch, but this frontend does not call them. This screen is descriptive and does not create or change claim records.</p></div>
+      <StatusStamp tone="yellow">UI PREVIEW</StatusStamp>
     </div>
   );
 }
@@ -972,7 +972,7 @@ function ClaimDesk({
   const inputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="page page--claim">
-      <SectionHeading eyebrow="COMPONENT 2 / CLAIMS INTAKE & READINESS" title="ClaimGuard" description="The project plan describes a rider-led claim preparation flow. The claims backend routes are not available in this branch." />
+      <SectionHeading eyebrow="COMPONENT 2 / CLAIMS INTAKE & READINESS" title="ClaimGuard" description="The backend includes claim preparation routes. This frontend shows the documented flow but does not yet integrate with those endpoints." />
       <PreviewNotice />
       <div className="claim-plan">
         <aside className="claim-plan__rail">

@@ -49,14 +49,15 @@ Requests send `X-Rider-Id` and use the existing `/api/v1` routes. See
 `backend/README.md` in the integrated backend branch for the canonical API
 contracts and Postman collection.
 
-### Clearly marked planned ClaimGuard screens
+### Clearly marked ClaimGuard frontend preview
 
 ClaimGuard, Evidence, and Reports explain the documented Component 2 flow and
 its expected fields, evidence types, states, report contents, and local logging
-boundary. They are roadmap descriptions, not an interactive or persistent
-claims workflow. The current backend does not expose claim intake, evidence
-upload, assessment, readiness, or claim logging routes. These screens do not
-create claim records, make coverage decisions, or contact an insurer.
+boundary. The backend branch now includes claim intake, evidence upload,
+assessment, readiness, and local logging routes, but these frontend screens do
+not call them yet. They are descriptive previews, not an interactive or
+persistent claims workflow. They do not create claim records, make coverage
+decisions, or contact an insurer.
 
 The voice-note control calls the shared transcription route with a selected
 language. Its transcript is displayed only in the browser and is not parsed or
