@@ -32,6 +32,7 @@ backend/
   app/
     main.py              uvicorn entrypoint
     component1/          Component 1: policy understanding + recommendations
+      README.md          Component 1 architecture, flows, API, and guardrails
       policies/          file validation, extraction, identity, classification,
                          intake, processing, queries, router, schemas
       recommendations/   deterministic ranking, persistence, router, schemas
@@ -53,6 +54,11 @@ backend/
     unit/                fast isolated unit + API tests (SQLite)
     integration/         PostgreSQL integration tests (opt-in)
 ```
+
+Component 1-specific documentation is in
+[`app/component1/README.md`](app/component1/README.md), with an editable
+architecture diagram at
+[`../references/arch_diagram/Assura_Component1.drawio`](../references/arch_diagram/Assura_Component1.drawio).
 
 ## Local setup
 

@@ -16,6 +16,10 @@ policy recommendations), plus the shared foundation for later components.
   on this branch; its folder is left empty for that separate work. See
   [`backend/README.md`](backend/README.md) for setup, environment variables,
   migrations, route examples, processing details, Postman steps, and tests.
+- [`backend/app/component1/README.md`](backend/app/component1/README.md) —
+  Component 1 architecture, flows, API surface, ranking formula, and guardrails;
+  editable draw.io diagram at
+  [`references/arch_diagram/Assura_Component1.drawio`](references/arch_diagram/Assura_Component1.drawio).
 - `data/assura_prototype.sql` — reference schema and **synthetic** demo seed
   data (riders, products, policies, claims samples). Product prices and
   claim-rate figures are demo data, not verified insurer data.
