@@ -55,7 +55,7 @@ backend/
     component1/            Component 1
       policies/            intake, extraction, identity, classification, queries
       recommendations/     deterministic ranking, persistence, routes
-    component2/            reserved for Component 2 claims module
+    component2/            left empty for Component 2 claims module (this branch)
     shared/                reusable foundation for all components
       api/                 health routes
       core/                settings, errors, logging, middleware

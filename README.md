@@ -9,8 +9,13 @@ policy recommendations), plus the shared foundation for later components.
 ## Repository contents
 
 - `backend/` — FastAPI backend (Python 3.12, PostgreSQL, SQLAlchemy, Alembic).
-  See [`backend/README.md`](backend/README.md) for setup, environment variables,
-  migrations, route examples, processing details, and tests.
+  Source is organised into `app/component1/` (policy understanding and
+  recommendations) and `app/shared/` (API/core/db/jobs/providers/storage/voice
+  foundation), plus `alembic/`, `tests/`, and an importable `postman/`
+  collection/environment. Component 2 claims code is intentionally not included
+  on this branch; its folder is left empty for that separate work. See
+  [`backend/README.md`](backend/README.md) for setup, environment variables,
+  migrations, route examples, processing details, Postman steps, and tests.
 - `data/assura_prototype.sql` — reference schema and **synthetic** demo seed
   data (riders, products, policies, claims samples). Product prices and
   claim-rate figures are demo data, not verified insurer data.

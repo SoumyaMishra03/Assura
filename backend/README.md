@@ -7,8 +7,10 @@ explanations, and deterministic behaviour-aware product recommendations. Shared
 voice endpoints backed by the `VoiceProvider` interface are also included.
 
 Out of scope here: React screens, claim filing/submission to insurers, and
-Component 2 claim workflows. The database schema already includes the shared
-Component 2 tables so the foundation stays compatible.
+Component 2 claim workflows. Component 2 code is intentionally absent
+(`app/component2/` is left empty for the separate Component 2 work); the shared
+database schema already includes the Component 2 tables so the foundation stays
+compatible.
 
 > **Prototype warning:** all catalogue products, prices, and claim-rate figures
 > in `../data/assura_prototype.sql` are **synthetic demo data**, not verified
@@ -33,7 +35,6 @@ backend/
       policies/          file validation, extraction, identity, classification,
                          intake, processing, queries, router, schemas
       recommendations/   deterministic ranking, persistence, router, schemas
-    component2/          reserved for Component 2 claims module (placeholder)
     shared/              reusable foundation/contracts for all components
       api/               health endpoints
       core/              config, errors, logging, middleware
