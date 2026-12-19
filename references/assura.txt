@@ -1,0 +1,135 @@
+## Stage 1: Insurance Document Upload & Text Extraction
+
+1. Upload insurance documents.
+
+   Accept:
+   - PDF
+   - JPG / JPEG
+   - PNG
+   - DOCX
+
+   Rider enters a document name, or use the uploaded filename by default.
+
+2. Automatically identify file format.
+
+   Detect PDF, DOCX, JPEG or PNG using MIME type and backend file-signature validation.
+
+   Store the detected format and original filename.
+
+3. Extract text from the document:
+   - PDF: Try direct text extraction first.
+   - DOCX: Extract paragraphs and tables directly.
+   - JPG / JPEG / PNG: Use OCR.
+   - Scanned PDF: Detect pages without usable text and apply OCR to those pages.
+
+4. Store extracted text page by page.
+
+   Associate extracted text with:
+   - Document ID
+   - Document name
+   - Page number
+   - Extraction method (native extraction or OCR)
+
+5. Make extracted text available to the next pipeline.
+
+   The resulting text becomes the foundation for understanding policy coverage, exclusions, conditions and claim requirements.
+
+**Output:** Original insurance documents and page-wise extracted text stored with document references and extraction details.
+
+## Stage 2: Policy Understanding & Classification
+
+1. Take the extracted text, page number and PDF/document name from Stage 1.
+
+2. Identify the insurance policy associated with each uploaded document using available information such as policy number, insurer name, policyholder details and policy name.
+
+3. Group documents belonging to the same insurance policy under one policy.
+
+4. For every page of every document, use an LLM to identify and extract relevant information under the following 9 categories:
+   - Coverage
+   - Exclusions
+   - Coverage limits
+   - Sub-limits
+   - Eligibility
+   - Waiting periods
+   - Claim conditions
+   - Required documents
+   - Definitions
+
+5. A page can contain multiple categories. Extract only the categories and clauses actually present on that page. Do not force all 9 categories onto every page.
+
+6. For every extracted clause, store:
+   - Category
+   - Original text from the document
+   - Simplified explanation
+   - PDF/document name
+   - Page number
+
+7. If a category is not found in the provided documents, mark it as "Not found in provided documents" rather than assuming it does not apply.
+
+8. Consolidate the extracted information from all pages and documents belonging to the same policy into a structured policy knowledge base.
+
+9. Generate a simplified policy summary covering the important coverage details, exclusions, limits, eligibility requirements and claim conditions.
+
+10. Preserve the original extracted text and page references so that every AI-generated finding can be traced back to its source.
+
+**Output:** A structured insurance policy knowledge base containing identified policies, their associated documents, page-level classifications, extracted clauses and a simplified policy summary.
+
+## Stage 3: Claim Intake & Initial Policy Shortlisting
+
+1. Allow the rider to submit an insurance claim by describing the incident in their own words.
+
+2. Use an LLM to analyse the claim description to identify the nature of the incident, likely claim type and relevant claim details and shortlist all possible evidence/details needed.
+
+5. Shortlist policies that appear potentially relevant to the reported incident based on their coverage, eligibility requirements, exclusions and other applicable conditions.
+
+**Output:** An initial claim profile and a shortlist of potentially applicable insurance policies.
+
+
+## Stage 5: Policy-to-Claim Matching & Final Policy Selection
+
+1. Reassess all shortlisted policies using the complete claim information and evidence collected in Stage 3.
+
+2. Compare the claim against each policy's:
+   - Coverage
+   - Exclusions
+   - Eligibility requirements
+   - Waiting periods
+   - Coverage limits
+   - Sub-limits
+   - Claim conditions
+   - Required documents
+
+3. Evaluate how well the available evidence supports the requirements of each shortlisted policy.
+
+4. Identify potential grounds for claim rejection, missing evidence, conflicting information and unmet policy conditions.
+
+5. Rank shortlisted policies based on their overall suitability for the reported claim and the available supporting evidence.
+
+6. Select the best-matching policy or policies for pursuing the claim, explaining the reasons behind the selection.
+
+**Output:** A ranked list of shortlisted policies with the best-supported potential claim option identified.
+
+## Stage 6: Claim Success Assessment & Improvement Recommendations
+
+1. Assess the selected policy against the available claim information, supporting evidence and applicable policy conditions.
+
+2. Generate an estimated claim success likelihood based on coverage applicability, eligibility, exclusions, compliance with claim conditions and evidence completeness.
+
+3. Clearly explain the major factors supporting or weakening the claim.
+
+4. Identify missing documents, unresolved inconsistencies, policy conditions that may not be satisfied and other potential rejection risks.
+
+5. Generate actionable recommendations explaining what additional evidence or information the rider can provide to strengthen the claim.
+
+6. Allow the rider to submit additional evidence and update the claim assessment based on the new information.
+
+7. Generate a final claim readiness report containing:
+   - Recommended insurance policy
+   - Estimated claim success likelihood
+   - Supporting factors
+   - Weakening factors
+   - Potential rejection risks
+   - Missing evidence
+   - Recommended actions to improve claim readiness
+
+**Output:** A comprehensive AI-generated claim readiness report identifying the most suitable policy, estimated claim success likelihood, potential weaknesses and actionable recommendations.

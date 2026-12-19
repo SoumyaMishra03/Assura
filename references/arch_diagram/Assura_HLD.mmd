@@ -1,0 +1,22 @@
+flowchart TD
+    %% Nodes (from Assura_HLD.drawio)
+    User["User clock-in / User uploads policy documents to understand their policy documents"]
+    Features["Location Tracking<br/>Weather Tracking"]
+    Emergency(["Emergency Button<br/>(where the user can explain the problem they want to claim the insurance for,<br/>and then after the agent understands the grievance,<br/>the details will be given to the insurance provider)"])
+    Sarvam["🔊 Sarvam API"]
+    Agent["Agent"]
+    Actor["👤 Actor"]
+    DB[("Storing User details (which consist of driving)<br/>Policy documents<br/>Incident reports<br/>Proofs")]
+    PolicyProvider["Policy provider"]
+
+    %% Relationships (edge labels preserved from the diagram)
+    User -->|Triggers| Features
+    User -->|Upload Document| Agent
+    User -->|Sarvam API for user to explain their problem| Sarvam
+    Sarvam --> Emergency
+    Emergency --> Agent
+    Features --> Agent
+    Agent -->|"Explains the policy and suggests a new set of policies ranked according to driver behaviour"| Actor
+    Agent --> DB
+    Agent --> PolicyProvider
+    PolicyProvider -->|Contacts to further investigate the issue| Actor

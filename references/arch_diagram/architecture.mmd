@@ -1,0 +1,122 @@
+flowchart TB
+    %% ==========================================
+    %% ASSURA - SYSTEM ARCHITECTURE DIAGRAM
+    %% Paytm Build Hackathon - Insurance Track
+    %% ==========================================
+
+    subgraph ClientLayer ["📱 Frontend Client Layer (Mobile-First React PWA)"]
+        direction TB
+        RiderUI["👤 Gig Delivery Rider"]
+        MicCapture["🎙️ Audio Recorder / Mic Interface"]
+        DocUploader["📄 Document Upload Dropzone<br/>(PDF, DOCX, JPG, PNG)"]
+        PolicyDashboard["📊 Policy Explainer & Clause Inspector<br/>(9 Category Breakdown)"]
+        RecommenderUI["💡 Behaviour-Aware Policy Recommender<br/>(Shift & Risk Profile)"]
+        ClaimIntakeUI["🚨 Emergency / Claim Voice Assistant<br/>(Conversational Intake)"]
+        ReadinessUI["🛡️ Claims Red Team Dashboard<br/>(Success % & Evidence Checklist)"]
+
+        RiderUI --> MicCapture
+        RiderUI --> DocUploader
+        RiderUI --> PolicyDashboard
+        RiderUI --> RecommenderUI
+        RiderUI --> ClaimIntakeUI
+        RiderUI --> ReadinessUI
+    end
+
+    subgraph ExternalVoice ["🔊 Voice AI Layer (Sarvam API)"]
+        SarvamSTT["Sarvam Speech-to-Text (STT)<br/>Indian Accents & Regional Audio -> Text"]
+        SarvamTTS["Sarvam Text-to-Speech (TTS)<br/>AI Response Text -> Audio Playback"]
+    end
+
+    subgraph APIGateway ["⚡ Backend Application Layer (FastAPI)"]
+        direction TB
+        
+        subgraph VoiceEndpoints ["Voice Controller"]
+            AudioStreamHandler["/api/voice/stt & /api/voice/tts"]
+        end
+
+        subgraph IngestionPipeline ["Component 1: Ingestion & Policy Understanding Pipeline"]
+            FormatDetector["File Format & MIME Type Validator"]
+            TextExtractEngine["Document Text Extractor<br/>(pypdf, pdfplumber, python-docx)"]
+            OCREngine["OCR / Vision Extractor<br/>(Scanned PDF & Images)"]
+            DocNormalizer["Page-Level Document Normalizer<br/>(doc_id, page_num, extraction_method)"]
+            
+            FormatDetector --> TextExtractEngine
+            FormatDetector --> OCREngine
+            TextExtractEngine --> DocNormalizer
+            OCREngine --> DocNormalizer
+        end
+
+        subgraph PolicyAgent ["Component 1: Policy Agent & Classification (Stages 1 & 2)"]
+            PolicyGrouper["Policy Aggregator<br/>(Policy #, Insurer, Holder, Name)"]
+            ClauseClassifier["9-Category Clause Classifier<br/>(Coverage, Exclusions, Limits, Sub-limits,<br/>Eligibility, Waiting, Conditions, Docs, Defs)"]
+            TraceabilityMapper["Source Traceability Mapper<br/>(Category, Original Text, Simplified Text, Source Page)"]
+            PolicySummarizer["Plain-Language Policy Summarizer"]
+
+            DocNormalizer --> PolicyGrouper
+            PolicyGrouper --> ClauseClassifier
+            ClauseClassifier --> TraceabilityMapper
+            TraceabilityMapper --> PolicySummarizer
+        end
+
+        subgraph BehaviourEngine ["Component 1: Behaviour-Aware Policy Recommender"]
+            DriverProfileEngine["Rider Behaviour Analyzer<br/>(Shift hours, Rain/Waterlogging, Night shifts, Area risk)"]
+            PolicyScorer["Claim-Rate & Coverage Scorer"]
+            PolicyRecommender["Ranked Alternative Policy Engine<br/>(Shift insurance, Weather parametric, Punctures)"]
+
+            DriverProfileEngine --> PolicyScorer
+            PolicyScorer --> PolicyRecommender
+        end
+
+        subgraph ClaimAgent ["Component 2: Autonomous Claims Assistant (Stages 3, 5 & 6)"]
+            IncidentIntake["Voice/Text Incident Intake<br/>(Accident, Bandh, Breakdown, Severe Weather)"]
+            ClaimProfileBuilder["Structured Claim Profiler<br/>(Date, Location, Losses, Involved Parties)"]
+            PolicyClaimMatcher["Policy-to-Claim Matcher (Stage 5)<br/>(Check Coverage, Exclusions, Limits, Conditions)"]
+            ClaimsRedTeam["Claims Red Team Assessment (Stage 6)<br/>(Estimated Success %, Supporting & Weakening Factors)"]
+            EvidenceAuditor["Evidence & Missing Document Auditor<br/>(Actionable recommendations to strengthen claim)"]
+            ClaimLogger["Claim Submitter & Audit Logger"]
+
+            IncidentIntake --> ClaimProfileBuilder
+            ClaimProfileBuilder --> PolicyClaimMatcher
+            PolicyClaimMatcher --> ClaimsRedTeam
+            ClaimsRedTeam --> EvidenceAuditor
+            EvidenceAuditor --> ClaimLogger
+        end
+    end
+
+    subgraph LLMCloud ["🧠 AI Reasoning Layer (OpenRouter API)"]
+        OpenRouterGateway["OpenRouter Unified API<br/>(openrouter.ai/api/v1)"]
+        ReasoningLLM["LLM Models<br/>(Clause extraction, Policy synthesis,<br/>Claim auditing, Structured JSON schemas)"]
+        OpenRouterGateway --- ReasoningLLM
+    end
+
+    subgraph DataPersistence ["💾 Data Storage Layer"]
+        UserDB[("Riders & Driver Behaviour<br/>(Shift logs, weather telemetry, risk score)")]
+        PolicyStore[("Policy Knowledge Base<br/>(Identified policies, page texts, extracted 9-category clauses)")]
+        ClaimRecords[("Structured Claim Records<br/>(Incident report, proofs, readiness report, audit trail)")]
+    end
+
+    %% Wiring Client to External & Backend
+    MicCapture <-->|Audio WebM/WAV| AudioStreamHandler
+    AudioStreamHandler <-->|STT / TTS Requests| ExternalVoice
+
+    DocUploader -->|Upload multipart files| FormatDetector
+    PolicyDashboard <-->|Fetch policies & clause tree| PolicySummarizer
+    RecommenderUI <-->|Request behaviour-matched policies| PolicyRecommender
+    ClaimIntakeUI <-->|Conversational claims intake| IncidentIntake
+    ReadinessUI <-->|View & refresh readiness report| ClaimsRedTeam
+
+    %% Backend to OpenRouter LLM
+    ClauseClassifier <-->|Prompt with page texts -> 9 categories| OpenRouterGateway
+    PolicySummarizer <-->|Synthesize rider-friendly summary| OpenRouterGateway
+    PolicyScorer <-->|Evaluate driver risk vs policies| OpenRouterGateway
+    ClaimProfileBuilder <-->|Parse transcript to structured JSON| OpenRouterGateway
+    PolicyClaimMatcher <-->|Assess claim fit against policy rules| OpenRouterGateway
+    ClaimsRedTeam <-->|Red team audit & estimate success %| OpenRouterGateway
+
+    %% Backend to Storage
+    DriverProfileEngine <--> UserDB
+    TraceabilityMapper --> PolicyStore
+    PolicySummarizer --> PolicyStore
+    PolicyClaimMatcher <--> PolicyStore
+    ClaimLogger --> ClaimRecords
+    ReadinessUI <--> ClaimRecords
