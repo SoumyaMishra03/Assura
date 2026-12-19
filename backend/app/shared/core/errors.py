@@ -97,6 +97,7 @@ class ProviderTimeoutError(ProviderError):
 class ProviderMalformedOutputError(ProviderError):
     status_code = 502
     code = "provider_malformed_output"
+    retryable = False
 
 
 class OcrUnavailableError(ProviderError):
@@ -187,7 +188,10 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("unhandled_exception")
+        logger.error(
+            "unhandled_exception",
+            extra={"error_type": type(exc).__name__},
+        )
         return _json_error(
             500,
             code="internal_error",

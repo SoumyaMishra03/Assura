@@ -19,6 +19,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from app.component1.policies.intake import PROCESS_DOCUMENT_JOB
+from app.component2.readiness import PROCESS_CLAIM_ASSESSMENT_JOB
 from app.shared.core.config import Settings, get_settings
 from app.shared.core.errors import ExtractionError
 from app.shared.factory import create_app
@@ -58,7 +59,10 @@ def _processor_job_worker(app, session_factory, settings) -> JobWorker:
     return JobWorker(
         queue=app.state.job_queue,
         session_factory=session_factory,
-        handlers={PROCESS_DOCUMENT_JOB: app.state.policy_processing_service.job_handler()},
+        handlers={
+            PROCESS_DOCUMENT_JOB: app.state.policy_processing_service.job_handler(),
+            PROCESS_CLAIM_ASSESSMENT_JOB: app.state.claim_assessment_processor.job_handler(),
+        },
         settings=settings,
     )
 
@@ -98,10 +102,56 @@ def test_component1_and_shared_end_to_end_on_postgres(tmp_path: Path) -> None:
     storage_root = tmp_path / "storage"
     storage = LocalFileStorage(storage_root)
     extractor = StubExtractor()
+
+    def claim_match_response(payload: dict) -> dict:
+        assessments = []
+        for policy in payload["policies"]:
+            coverage = next(
+                (
+                    clause["clause_id"]
+                    for clause in policy["clauses"]
+                    if clause["category"] == "coverage"
+                ),
+                None,
+            )
+            assessments.append(
+                {
+                    "policy_id": policy["policy_id"],
+                    "outcome": "potential_match" if coverage else "uncertain",
+                    "rationale": "The sample coverage wording may be relevant; verify conditions.",
+                    "supporting_clause_ids": [coverage] if coverage else [],
+                    "weakening_clause_ids": [],
+                    "required_evidence": [],
+                }
+            )
+        return {"assessments": assessments}
+
     fake_openrouter = FakeOpenRouterClient(
         responses={
             "policy_page_classification": classification_for_pages(),
             "policy_summary": default_summary_response(),
+            "claim_intake": {
+                "incident_type": "accident",
+                "incident_summary": "Rider slipped during a delivery shift.",
+                "incident_at": None,
+                "incident_location": None,
+                "latitude": None,
+                "longitude": None,
+                "estimated_income_loss_inr": None,
+                "injury_or_damage": ["wrist injury reported"],
+                "involved_parties": [],
+                "work_context": "delivery shift",
+                "evidence_available": [],
+                "missing_details": [],
+                "follow_up_questions": [],
+            },
+            "claim_policy_matching": claim_match_response,
+            "claim_readiness_synthesis": {
+                "report_text": (
+                    "Review the cited sample policy wording and missing evidence. "
+                    "This is not a coverage decision."
+                )
+            },
         }
     )
     fake_voice = FakeVoiceProvider()
@@ -355,6 +405,39 @@ def test_component1_and_shared_end_to_end_on_postgres(tmp_path: Path) -> None:
         assert synthesis.headers["content-type"].startswith("audio/wav")
         assert fake_voice.synthesize_calls == [("Hello rider", "en-IN", "anushka")]
 
+        # Component 2 uses rider-owned policies, persists a versioned report,
+        # and logs only to Assura (there is no insurer submission endpoint).
+        claim_intake = client.post(
+            "/api/v1/claims/intake",
+            headers={**headers, "Idempotency-Key": "pg-claim-1"},
+            json={
+                "description": "I slipped during a delivery shift and injured my wrist.",
+                "source_channel": "text",
+            },
+        )
+        assert claim_intake.status_code == 201, claim_intake.text
+        claim_id = claim_intake.json()["claim_id"]
+        queued_assessment = client.post(
+            f"/api/v1/claims/{claim_id}/assess",
+            headers=headers,
+        )
+        assert queued_assessment.status_code == 202
+        assert queued_assessment.json()["assessment_status"] == "pending"
+        assessment_job_id = queued_assessment.json()["job_id"]
+        assert worker.run_once() is True
+        readiness = client.get(
+            f"/api/v1/claims/{claim_id}/readiness",
+            headers=headers,
+        )
+        assert readiness.status_code == 200
+        assert readiness.json()["assessment_status"] == "succeeded"
+        assert readiness.json()["report"]["version"] == 1
+        assert readiness.json()["report"]["assessments"][0]["citations"]
+        logged_claim = client.post(f"/api/v1/claims/{claim_id}/log", headers=headers)
+        assert logged_claim.status_code == 200
+        assert logged_claim.json()["status"] == "logged"
+        assert logged_claim.json()["report_version"] == 1
+
         # Validation and rider-scoping guardrails through the real stack.
         bad_upload = client.post(
             "/api/v1/policies/documents",
@@ -399,8 +482,13 @@ def test_component1_and_shared_end_to_end_on_postgres(tmp_path: Path) -> None:
         failed = session.execute(
             text("SELECT count(*) FROM background_jobs WHERE status = 'failed'")
         ).scalar_one()
-        assert succeeded == 2
+        assert succeeded == 3
         assert failed == 1
         claim_table = session.execute(text("SELECT to_regclass('public.claims')")).scalar_one()
         assert claim_table == "claims"
+        source_job_id = session.execute(
+            text("SELECT source_job_id FROM claim_readiness_reports WHERE claim_id = :claim_id"),
+            {"claim_id": claim_id},
+        ).scalar_one()
+        assert str(source_job_id) == assessment_job_id
     engine.dispose()

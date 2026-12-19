@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from app.shared.core.errors import ProviderMalformedOutputError
 from app.shared.core.time import utcnow
 from app.shared.jobs.base import PermanentJobError
 from app.shared.jobs.models import BackgroundJob
@@ -190,7 +191,7 @@ def test_worker_retries_transient_handler_failure_then_succeeds(settings, sessio
         job = session.get(BackgroundJob, job_id)
         assert job.status == "pending"
         assert job.attempts == 1
-        assert job.last_error == "temporary failure"
+        assert job.last_error == "RuntimeError"
 
     assert worker.run_once() is True
     with session_factory() as session:
@@ -200,6 +201,31 @@ def test_worker_retries_transient_handler_failure_then_succeeds(settings, sessio
         assert job.last_error is None
     assert worker.run_once() is False
     assert calls["count"] == 2
+
+
+def test_worker_does_not_retry_malformed_provider_output(settings, session_factory):
+    queue = SqlJobQueue(settings)
+    with session_factory() as session:
+        job_id = queue.enqueue(session, "malformed", {})
+        session.commit()
+
+    worker = JobWorker(
+        queue=queue,
+        session_factory=session_factory,
+        handlers={
+            "malformed": lambda _payload: (_ for _ in ()).throw(
+                ProviderMalformedOutputError("untrusted output")
+            )
+        },
+        settings=settings,
+    )
+
+    assert worker.run_once() is True
+    with session_factory() as session:
+        job = session.get(BackgroundJob, job_id)
+        assert job.status == "failed"
+        assert job.attempts == 1
+        assert job.last_error == "provider_malformed_output"
 
 
 def test_worker_missing_handler_marks_job_permanently_failed(settings, session_factory):

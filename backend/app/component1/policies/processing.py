@@ -100,10 +100,13 @@ class PolicyProcessingService:
             if exc.retryable:
                 raise
             raise PermanentJobError(exc.code) from exc
-        except Exception:
-            logger.exception(
+        except Exception as exc:
+            logger.error(
                 "policy_document_processing_unexpected_error",
-                extra={"document_id": str(document_id)},
+                extra={
+                    "document_id": str(document_id),
+                    "error_type": type(exc).__name__,
+                },
             )
             self._record_failure(document_id, "Unexpected processing error.")
             raise
@@ -117,10 +120,13 @@ class PolicyProcessingService:
                 document.document_status = "failed"
                 document.processing_error = message[:1000]
                 session.commit()
-        except Exception:
-            logger.exception(
+        except Exception as exc:
+            logger.error(
                 "policy_document_failure_record_failed",
-                extra={"document_id": str(document_id)},
+                extra={
+                    "document_id": str(document_id),
+                    "error_type": type(exc).__name__,
+                },
             )
 
     def _process(self, document_id: UUID) -> None:

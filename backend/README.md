@@ -1,16 +1,14 @@
 # Assura backend
 
-FastAPI backend for the Assura prototype. This branch implements **Component 1**:
-policy document intake, page-provenance extraction (including OCR fallback),
-policy identification, nine-category clause understanding with plain-language
-explanations, and deterministic behaviour-aware product recommendations. Shared
-voice endpoints backed by the `VoiceProvider` interface are also included.
+FastAPI backend for the Assura prototype. It contains both backend components:
+Component 1 handles policy document intake, page-provenance extraction (including
+OCR fallback), policy understanding, and deterministic behaviour-aware
+recommendations; Component 2 handles incident intake, private evidence capture,
+policy matching, readiness reports, and local claim logging. Shared voice
+endpoints and injectable OpenRouter/Sarvam adapters are used across the modules.
 
-Out of scope here: React screens, claim filing/submission to insurers, and
-Component 2 claim workflows. Component 2 code is intentionally absent
-(`app/component2/` is left empty for the separate Component 2 work); the shared
-database schema already includes the Component 2 tables so the foundation stays
-compatible.
+Out of scope: React screens, insurer claim submission, payment processing, and
+binding coverage or approval decisions.
 
 > **Prototype warning:** all catalogue products, prices, and claim-rate figures
 > in `../data/assura_prototype.sql` are **synthetic demo data**, not verified
@@ -21,7 +19,8 @@ compatible.
 
 - Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, PostgreSQL 16+
 - `pypdf` / `pypdfium2` / `pytesseract` / `python-docx` for extraction
-- Shared OpenRouter adapter for strict structured LLM calls (clauses, summary)
+- Shared OpenRouter adapter for strict structured LLM calls (policy clauses,
+  claim intake/matching, and readiness synthesis)
 - Shared Sarvam adapter for speech-to-text and text-to-speech
 - Single durable SQL job queue with one background worker thread
 
@@ -35,7 +34,8 @@ backend/
       README.md          Component 1 architecture, flows, API, and guardrails
       policies/          file validation, extraction, identity, classification,
                          intake, processing, queries, router, schemas
-      recommendations/   deterministic ranking, persistence, router, schemas
+    recommendations/   deterministic ranking, persistence, router, schemas
+    component2/        claim intake, evidence, policy context, readiness, lifecycle
     shared/              reusable foundation/contracts for all components
       api/               health endpoints
       core/              config, errors, logging, middleware
@@ -106,12 +106,12 @@ All settings use the `ASSURA_` prefix and are read from the environment or
 
 | Area | Variables |
 | --- | --- |
-| App | `ASSURA_ENVIRONMENT`, `ASSURA_LOG_LEVEL`, `ASSURA_API_PREFIX`, `ASSURA_CORS_ORIGINS` |
+| App | `ASSURA_ENVIRONMENT`, `ASSURA_LOG_LEVEL`, `ASSURA_LOG_FILE`, `ASSURA_LOG_MAX_BYTES`, `ASSURA_LOG_BACKUP_COUNT`, `ASSURA_API_PREFIX`, `ASSURA_CORS_ORIGINS` |
 | Database | `ASSURA_DATABASE_URL` (`postgresql+psycopg://...`), `ASSURA_DATABASE_ECHO` |
 | Storage and limits | `ASSURA_STORAGE_ROOT`, `ASSURA_MAX_UPLOAD_BYTES`, `ASSURA_MAX_DOCUMENT_PAGES`, `ASSURA_MAX_PAGE_CHARS` |
 | OCR | `ASSURA_TESSERACT_CMD`, `ASSURA_OCR_MIN_CONFIDENCE`, `ASSURA_MIN_NATIVE_TEXT_CHARS`, `ASSURA_PDF_RENDER_DPI` |
 | OpenRouter | `ASSURA_OPENROUTER_API_KEY`, `ASSURA_OPENROUTER_BASE_URL`, `ASSURA_OPENROUTER_MODEL`, `ASSURA_OPENROUTER_TIMEOUT_SECONDS`, `ASSURA_OPENROUTER_MAX_RETRIES`, `ASSURA_OPENROUTER_APP_URL` |
-| Sarvam | `ASSURA_SARVAM_API_KEY`, `ASSURA_SARVAM_BASE_URL`, `ASSURA_SARVAM_TIMEOUT_SECONDS`, `ASSURA_SARVAM_STT_MODEL`, `ASSURA_SARVAM_TTS_SPEAKER` |
+| Sarvam | `ASSURA_SARVAM_API_KEY`, `ASSURA_SARVAM_BASE_URL`, `ASSURA_SARVAM_TIMEOUT_SECONDS`, `ASSURA_SARVAM_MIN_CONFIDENCE`, `ASSURA_SARVAM_STT_MODEL`, `ASSURA_SARVAM_TTS_SPEAKER` |
 | Jobs | `ASSURA_JOBS_ENABLED`, `ASSURA_JOB_POLL_INTERVAL_SECONDS`, `ASSURA_JOB_MAX_ATTEMPTS`, `ASSURA_JOB_LEASE_SECONDS`, `ASSURA_JOB_RETRY_BACKOFF_SECONDS` |
 
 ## Authentication and rider scope (prototype)
@@ -142,7 +142,7 @@ Errors use a consistent envelope:
 
 ## Routes
 
-All Component 1 routes are under `/api/v1` (configurable via
+All application routes are under `/api/v1` (configurable via
 `ASSURA_API_PREFIX`).
 
 | Method | Path | Purpose |
@@ -159,6 +159,17 @@ All Component 1 routes are under `/api/v1` (configurable via
 | `GET` | `/api/v1/recommendations/{run_id}` | Retrieve a stored recommendation run (rider-scoped). |
 | `POST` | `/api/v1/voice/transcriptions` | Shared voice transcription (multipart `file`, optional `language`). |
 | `POST` | `/api/v1/voice/syntheses` | Shared voice synthesis (`text`, `language_code`, optional `speaker`), returns audio bytes. |
+| `POST` | `/api/v1/claims/intake` | Create a claim from text or an existing transcript; accepts `Idempotency-Key`. |
+| `POST` | `/api/v1/claims/intake/voice` | Transcribe audio through the shared `VoiceProvider`, persist the claim voice session and turns. |
+| `GET` | `/api/v1/claims/{claim_id}` | Rider-scoped claim profile, evidence metadata, and assessment status. |
+| `PATCH` | `/api/v1/claims/{claim_id}` | Correct extracted incident fields; invalidates any previous readiness result. |
+| `POST` | `/api/v1/claims/{claim_id}/evidence` | Upload private evidence (PDF, DOCX, JPG/JPEG, PNG, JSON, TXT); retries deduplicate by SHA-256. |
+| `POST` | `/api/v1/claims/{claim_id}/assess` | Queue or run a rider-owned policy/readiness assessment; no probability of approval is returned. |
+| `GET` | `/api/v1/claims/{claim_id}/readiness` | Poll status and retrieve the latest versioned report with policy citations. |
+| `POST` | `/api/v1/claims/{claim_id}/log` | Transactionally log the prepared claim in Assura only; never submits to an insurer. |
+
+See [`app/component2/README.md`](app/component2/README.md) for claim request
+examples, status behavior, evidence rules, and the readiness disclaimer.
 
 ### Example: upload and inspect a policy
 
@@ -493,17 +504,17 @@ mypy app
 ```
 
 Unit/API tests use an in-memory SQLite database and injected fake OpenRouter,
-OCR, storage, and voice adapters. They need **no live provider credentials** and
-no PostgreSQL server. Coverage includes file validation, native/OCR PDF routing,
-DOCX extraction, image OCR, malformed LLM output, provider timeouts/retries,
-duplicate uploads, nine-category statuses, rider isolation, job retries, and
-deterministic ranking.
+OCR, storage, voice, and policy-context adapters. They need **no live provider
+credentials** and no PostgreSQL server. Coverage includes policy processing,
+claim intake/corrections, voice failures, evidence validation/idempotency,
+policy matching, report versions, lifecycle transitions, rider isolation,
+dual-sink logging/redaction, job retries, and deterministic recommendations.
 
 ### PostgreSQL integration test
 
-The integration test applies the Alembic migrations from scratch to a real
-PostgreSQL database, exercises upload → durable job → processing → policy detail
-through the API, and checks the PostgreSQL-only storage-key constraint.
+The integration test applies the Alembic migrations from scratch to a disposable
+PostgreSQL database, exercises policy processing and claim assessment through
+durable jobs, and checks PostgreSQL-only ownership/storage constraints.
 
 ```powershell
 $env:ASSURA_TEST_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/assura_test"
@@ -528,5 +539,10 @@ that environment variable the integration test is skipped.
   physical print layout.
 - The shared voice endpoints require `ASSURA_SARVAM_API_KEY`; without it they
   return a typed `voice_not_configured` error rather than calling the provider.
-- Logging is structured JSON with secret redaction; request logs avoid sensitive
-  payloads and document text.
+- Logging is structured JSON to both stdout and `var/logs/assura.jsonl` by
+  default, with rotation controlled by `ASSURA_LOG_MAX_BYTES` and
+  `ASSURA_LOG_BACKUP_COUNT`. Files live under the ignored `backend/var/`
+  directory when the app is started from `backend/`.
+- Logs capture operational metadata only. Do not log rider names/phone numbers,
+  incident descriptions, transcripts, policy clauses, evidence contents,
+  credentials, provider payloads, or database URLs.

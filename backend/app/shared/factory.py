@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from contextlib import asynccontextmanager
 from typing import Any, cast
 
@@ -21,6 +22,16 @@ from app.component1.policies.intake import PROCESS_DOCUMENT_JOB, PolicyIntakeSer
 from app.component1.policies.processing import PolicyProcessingService
 from app.component1.policies.router import router as policies_router
 from app.component1.recommendations.router import router as recommendations_router
+from app.component2.evidence import EvidenceService
+from app.component2.intake import ClaimIntakeService
+from app.component2.policy_context import DatabasePolicyContextReader
+from app.component2.readiness import (
+    PROCESS_CLAIM_ASSESSMENT_JOB,
+    ClaimAssessmentProcessor,
+    PolicyContextReaderFactory,
+)
+from app.component2.router import router as claims_router
+from app.component2.service import ClaimsService
 from app.shared.api.health import router as health_router
 from app.shared.core.config import Settings, get_settings
 from app.shared.core.errors import register_exception_handlers
@@ -44,6 +55,7 @@ def create_app(
     extractor: Any | None = None,
     openrouter: OpenRouterClient | None = None,
     voice_provider: VoiceProvider | None = None,
+    policy_context_reader_factory: PolicyContextReaderFactory | None = None,
     ocr_engine: Any | None = None,
     identity_extractor: Any | None = None,
     classifier: ClauseClassifier | None = None,
@@ -52,7 +64,12 @@ def create_app(
     run_worker: bool | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
-    configure_logging(settings.log_level)
+    configure_logging(
+        settings.log_level,
+        log_file_path=settings.log_file_path,
+        max_bytes=settings.log_max_bytes,
+        backup_count=settings.log_backup_count,
+    )
 
     owned_engine = None
     if session_factory is None:
@@ -71,6 +88,12 @@ def create_app(
     classifier_impl = classifier or ClauseClassifier(openrouter_client, settings)
     summary_impl = summary_generator or SummaryGenerator(openrouter_client, settings)
 
+    claim_assessment_processor = ClaimAssessmentProcessor(
+        session_factory=session_factory,
+        openrouter=openrouter_client,
+        settings=settings,
+        policy_reader_factory=(policy_context_reader_factory or DatabasePolicyContextReader),
+    )
     processing_service = PolicyProcessingService(
         session_factory=session_factory,
         storage=storage_impl,
@@ -80,7 +103,10 @@ def create_app(
         summary_generator=summary_impl,
         settings=settings,
     )
-    handlers = {PROCESS_DOCUMENT_JOB: processing_service.job_handler()}
+    handlers = {
+        PROCESS_DOCUMENT_JOB: processing_service.job_handler(),
+        PROCESS_CLAIM_ASSESSMENT_JOB: claim_assessment_processor.job_handler(),
+    }
 
     queue: JobQueue = cast(
         JobQueue, InlineJobQueue(handlers) if inline_jobs else SqlJobQueue(settings)
@@ -89,6 +115,20 @@ def create_app(
     intake_service = PolicyIntakeService(
         settings=settings,
         storage=storage_impl,
+        queue=queue,
+    )
+    claims_service = ClaimsService(
+        intake=ClaimIntakeService(
+            openrouter=openrouter_client,
+            voice_provider=voice_impl,
+            max_upload_bytes=settings.max_upload_bytes,
+            min_voice_confidence=settings.sarvam_min_confidence,
+        ),
+        evidence=EvidenceService(
+            storage=storage_impl,
+            max_upload_bytes=settings.max_upload_bytes,
+        ),
+        assessment=claim_assessment_processor,
         queue=queue,
     )
 
@@ -116,14 +156,27 @@ def create_app(
             if owned_engine is not None:
                 owned_engine.dispose()
 
+    fastapi_options: dict[str, Any] = {}
+    fastapi_parameters = inspect.signature(FastAPI).parameters
+    if "max_body_size" in fastapi_parameters:
+        fastapi_options["max_body_size"] = settings.max_upload_bytes + 64 * 1024
+    if "form_limits" in fastapi_parameters:
+        fastapi_options["form_limits"] = {
+            "max_fields": 8,
+            "max_files": 1,
+            "max_part_size": 16 * 1024,
+        }
+
     app = FastAPI(
         title=settings.app_name,
         version=__version__,
         description=(
             "Assura backend prototype. Policy explanations and rankings are AI-assisted "
-            "preparation aids, not insurer decisions or guarantees of coverage."
+            "preparation aids, not insurer decisions or guarantees of coverage. Claims "
+            "are prepared and logged locally; no insurer submission is performed."
         ),
         lifespan=lifespan,
+        **fastapi_options,
     )
     app.state.settings = settings
     app.state.session_factory = session_factory
@@ -138,6 +191,8 @@ def create_app(
     app.state.policy_intake_service = intake_service
     app.state.policy_processing_service = processing_service
     app.state.job_worker = worker
+    app.state.claims_service = claims_service
+    app.state.claim_assessment_processor = claim_assessment_processor
 
     app.add_middleware(RequestContextMiddleware)
     if settings.cors_origins:
@@ -155,5 +210,6 @@ def create_app(
     app.include_router(policies_router, prefix=settings.api_prefix)
     app.include_router(recommendations_router, prefix=settings.api_prefix)
     app.include_router(voice_router, prefix=settings.api_prefix)
+    app.include_router(claims_router, prefix=settings.api_prefix)
 
     return app

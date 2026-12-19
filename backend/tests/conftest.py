@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import UUID
 
 import app.component1.recommendations.models
+import app.component2.models
 import app.shared.jobs.models
 import pytest
 from app.component1.policies.extraction import ExtractedPage, ExtractionResult
@@ -339,6 +340,7 @@ def settings(tmp_path: Path) -> Settings:
     return Settings(
         environment="test",
         log_level="WARNING",
+        log_file_path=tmp_path / "logs" / "test.jsonl",
         storage_root=tmp_path / "storage",
         database_url="sqlite+pysqlite:///:memory:",
         openrouter_api_key=None,

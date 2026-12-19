@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -15,6 +16,7 @@ from app.shared.core.context import reset_request_id, set_request_id
 from app.shared.core.errors import error_envelope
 
 logger = logging.getLogger("assura.access")
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -23,16 +25,24 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+        candidate_request_id = request.headers.get("x-request-id", "")
+        request_id = (
+            candidate_request_id
+            if _REQUEST_ID_PATTERN.fullmatch(candidate_request_id)
+            else str(uuid.uuid4())
+        )
         set_request_id(request_id)
         started = time.perf_counter()
         status_code = 500
         try:
             response = await call_next(request)
             status_code = response.status_code
-        except Exception:
+        except Exception as exc:
             status_code = 500
-            logger.exception("unhandled_exception")
+            logger.error(
+                "unhandled_exception",
+                extra={"error_type": type(exc).__name__},
+            )
             response = JSONResponse(
                 status_code=500,
                 content=error_envelope(

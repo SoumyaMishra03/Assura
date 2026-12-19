@@ -56,12 +56,28 @@ def test_settings_normalise_prefix_and_log_level(tmp_path):
     assert root_prefix.is_test is True
 
 
+def test_settings_accept_documented_log_file_environment_aliases(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    log_path = tmp_path / "logs" / "assura.jsonl"
+    monkeypatch.setenv("ASSURA_LOG_FILE", str(log_path))
+    configured = Settings(_env_file=None)
+    assert configured.log_file_path == log_path
+
+    monkeypatch.delenv("ASSURA_LOG_FILE")
+    alternate_path = tmp_path / "alternate.jsonl"
+    monkeypatch.setenv("ASSURA_LOG_FILE_PATH", str(alternate_path))
+    configured = Settings(_env_file=None)
+    assert configured.log_file_path == alternate_path
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
         {"environment": "staging"},
         {"max_upload_bytes": 0},
         {"ocr_min_confidence": 1.01},
+        {"sarvam_min_confidence": -0.01},
         {"min_native_text_chars": 0},
         {"pdf_render_dpi": 50},
         {"openrouter_max_retries": 10},
@@ -148,14 +164,89 @@ def test_json_formatter_includes_exception_text():
     assert "RuntimeError: boom" in payload["exception"]
 
 
-def test_configure_logging_is_idempotent_and_installs_json_handler():
-    configure_logging("warning")
-    configure_logging("INFO")
+def test_configure_logging_is_idempotent_and_installs_json_handlers(tmp_path: Path):
+    log_path = tmp_path / "logs" / "assura.jsonl"
+    configure_logging("warning", log_file_path=log_path)
+    configure_logging("INFO", log_file_path=log_path)
     root = logging.getLogger()
     assert root.level == logging.INFO
-    assert len(root.handlers) == 1
-    assert isinstance(root.handlers[0].formatter, JsonFormatter)
+    assert len(root.handlers) == 2
+    assert all(isinstance(handler.formatter, JsonFormatter) for handler in root.handlers)
+    assert {type(handler).__name__ for handler in root.handlers} == {
+        "StreamHandler",
+        "RotatingFileHandler",
+    }
     assert logging.getLogger("httpx").level == logging.WARNING
+
+
+def test_configure_logging_writes_same_json_event_to_stdout_and_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    log_path = tmp_path / "logs" / "assura.jsonl"
+    configure_logging("INFO", log_file_path=log_path)
+
+    logging.getLogger("assura.claims").info(
+        "claim_logged",
+        extra={"claim_id": "claim-demo-1", "event": "claim_logged"},
+    )
+
+    console_line = capsys.readouterr().out.strip().splitlines()[-1]
+    console_payload = json.loads(console_line)
+    file_payload = json.loads(log_path.read_text(encoding="utf-8").strip())
+    assert console_payload["event"] == file_payload["event"] == "claim_logged"
+    assert console_payload["claim_id"] == file_payload["claim_id"] == "claim-demo-1"
+
+
+def test_configure_logging_rotates_file(tmp_path: Path):
+    log_path = tmp_path / "logs" / "assura.jsonl"
+    configure_logging(
+        "INFO",
+        log_file_path=log_path,
+        max_bytes=300,
+        backup_count=2,
+    )
+    logger = logging.getLogger("assura.claims.rotation")
+
+    for index in range(5):
+        logger.info("claim_event", extra={"event_number": index, "detail": "x" * 120})
+
+    assert log_path.exists()
+    assert log_path.with_name("assura.jsonl.1").exists()
+
+
+def test_json_formatter_redacts_nested_sensitive_fields():
+    record = logging.LogRecord("assura.test", logging.INFO, __file__, 1, "safe event", (), None)
+    record.metadata = {
+        "access_token": "nested-secret",
+        "claim_id": "claim-demo-2",
+        "details": {"database_url": "postgresql://user:password@host/db"},
+    }
+
+    rendered = JsonFormatter().format(record)
+    payload = json.loads(rendered)
+
+    assert payload["metadata"]["access_token"] == "[redacted]"
+    assert payload["metadata"]["details"]["database_url"] == "[redacted]"
+    assert payload["metadata"]["claim_id"] == "claim-demo-2"
+    assert "nested-secret" not in rendered
+    assert "postgresql://" not in rendered
+
+
+def test_json_formatter_redacts_secrets_from_messages():
+    record = logging.LogRecord(
+        "assura.test",
+        logging.ERROR,
+        __file__,
+        1,
+        "request failed: Bearer abc123 password=hunter2",
+        (),
+        None,
+    )
+
+    rendered = JsonFormatter().format(record)
+
+    assert "abc123" not in rendered
+    assert "hunter2" not in rendered
 
 
 def test_request_id_middleware_echoes_and_errors_use_same_request_id(client):
@@ -179,6 +270,13 @@ def test_request_id_middleware_echoes_and_errors_use_same_request_id(client):
     assert missing_route.status_code == 404
     assert missing_route.json()["error"]["code"] == "not_found"
     assert missing_route.json()["error"]["request_id"] == "nf-1"
+
+    unsafe_header = client.get(
+        "/health/live",
+        headers={"X-Request-Id": "private transcript"},
+    )
+    assert unsafe_header.headers["x-request-id"] != "private transcript"
+    UUID(unsafe_header.headers["x-request-id"])
 
 
 def test_validation_errors_never_echo_submitted_values(client):

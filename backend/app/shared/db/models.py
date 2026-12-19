@@ -10,7 +10,16 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, String, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.shared.db.base import Base, UUIDType
@@ -54,3 +63,56 @@ class Rider(Base):
     recommendation_runs: Mapped[list[RecommendationRun]] = relationship(
         back_populates="rider", cascade="all, delete-orphan"
     )
+
+
+class VoiceSession(Base):
+    __tablename__ = "voice_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('policy_help', 'claim_intake')", name="voice_sessions_purpose"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUIDType, primary_key=True, default=uuid4)
+    rider_id: Mapped[UUID] = mapped_column(
+        UUIDType, ForeignKey("riders.id", ondelete="CASCADE"), nullable=False
+    )
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    language_code: Mapped[str] = mapped_column(Text, nullable=False, default="en-IN")
+    provider: Mapped[str] = mapped_column(Text, nullable=False, default="sarvam")
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    turns: Mapped[list[VoiceTurn]] = relationship(
+        back_populates="voice_session",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="VoiceTurn.turn_number",
+    )
+
+
+class VoiceTurn(Base):
+    __tablename__ = "voice_turns"
+    __table_args__ = (
+        CheckConstraint("turn_number > 0", name="voice_turns_turn_number"),
+        CheckConstraint("speaker IN ('rider', 'assistant')", name="voice_turns_speaker"),
+        UniqueConstraint("voice_session_id", "turn_number", name="voice_turns_session_turn"),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUIDType, primary_key=True, default=uuid4)
+    voice_session_id: Mapped[UUID] = mapped_column(
+        UUIDType, ForeignKey("voice_sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    turn_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    speaker: Mapped[str] = mapped_column(Text, nullable=False)
+    transcript: Mapped[str] = mapped_column(Text, nullable=False)
+    audio_storage_key: Mapped[str | None] = mapped_column(Text)
+    stt_provider: Mapped[str | None] = mapped_column(Text)
+    tts_provider: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    voice_session: Mapped[VoiceSession] = relationship(back_populates="turns")

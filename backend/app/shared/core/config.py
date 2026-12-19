@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     environment: Literal["local", "test", "pilot", "production"] = "local"
     api_prefix: str = "/api/v1"
     log_level: str = "INFO"
+    log_file_path: Path = Field(
+        default=Path("var/logs/assura.jsonl"),
+        validation_alias=AliasChoices("ASSURA_LOG_FILE", "ASSURA_LOG_FILE_PATH"),
+    )
+    log_max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    log_backup_count: int = Field(default=5, ge=0)
     cors_origins: list[str] = Field(default_factory=list)
 
     # Database
@@ -58,6 +64,7 @@ class Settings(BaseSettings):
     sarvam_api_key: SecretStr | None = None
     sarvam_base_url: str = "https://api.sarvam.ai"
     sarvam_timeout_seconds: float = Field(default=45.0, gt=0)
+    sarvam_min_confidence: float = Field(default=0.5, ge=0, le=1)
     sarvam_stt_model: str = "saarika:v2"
     sarvam_tts_speaker: str = "meera"
 
