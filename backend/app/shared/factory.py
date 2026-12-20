@@ -89,7 +89,7 @@ def _build_local_llm_client(settings: Settings) -> OpenAICompatibleChatProvider:
         model=settings.ollama_model,
         api_key=None,
         timeout_seconds=settings.llm_timeout_seconds,
-        max_retries=settings.llm_max_retries,
+        max_retries=settings.ollama_max_retries,
         retry_max_delay_seconds=settings.llm_retry_max_delay_seconds,
     )
 

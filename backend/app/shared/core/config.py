@@ -54,7 +54,8 @@ class Settings(BaseSettings):
 
     # Structured LLM providers
     ollama_base_url: str = "http://localhost:11434/v1"
-    ollama_model: str | None = None
+    ollama_model: str = "qwen2.5:3b"
+    ollama_max_retries: int = Field(default=0, ge=0, le=3)
     groq_api_key: SecretStr | None = None
     groq_model: str | None = None
     openai_api_key: SecretStr | None = None

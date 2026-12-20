@@ -126,16 +126,18 @@ connection string.
 
 ### 4. Configure providers and browser access
 
-Install and start Ollama, then set `ASSURA_OLLAMA_MODEL` in `backend/.env` to
-the exact model name installed locally. Policy processing, text claim intake,
-policy matching, and readiness synthesis try Ollama first and do not need a
-cloud API key.
+Install and start Ollama. Assura defaults to the locally installed
+`qwen2.5:3b` model for structured policy classification and claim intake; use
+`ASSURA_OLLAMA_MODEL` to override it with another installed model. The smaller
+default is intended to keep the local demo responsive while preserving
+structured output validation.
 
-For a first-time Ollama setup, install Ollama, download a model that supports
-JSON mode, and copy its exact ID from `ollama list` into
-`ASSURA_OLLAMA_MODEL`. If Ollama is not already running as a background
-service, start it with `ollama serve`. The model ID is intentionally chosen by
-the operator rather than hard-coded in Assura.
+For a first-time Ollama setup, install Ollama and run `ollama pull qwen2.5:3b`.
+If Ollama is not already running as a background service, start it with
+`ollama serve`. `ASSURA_OLLAMA_MAX_RETRIES` defaults to `0`, avoiding a second
+full local-model timeout; hosted providers retain
+`ASSURA_LLM_MAX_RETRIES`. The local request timeout remains
+`ASSURA_LLM_TIMEOUT_SECONDS` (45 seconds by default).
 
 Cloud fallback is disabled by default. To try it, set
 `ASSURA_LLM_CLOUD_FALLBACK_ENABLED=true` and configure `ASSURA_GROQ_API_KEY`,
@@ -211,7 +213,7 @@ All settings use the `ASSURA_` prefix and are read from the environment or
 | Database | `ASSURA_DATABASE_URL` (`postgresql+psycopg://...`), `ASSURA_DATABASE_ECHO` |
 | Storage and limits | `ASSURA_STORAGE_ROOT`, `ASSURA_MAX_UPLOAD_BYTES`, `ASSURA_MAX_DOCUMENT_PAGES`, `ASSURA_MAX_PAGE_CHARS` |
 | OCR | `ASSURA_TESSERACT_CMD`, `ASSURA_OCR_MIN_CONFIDENCE`, `ASSURA_MIN_NATIVE_TEXT_CHARS`, `ASSURA_PDF_RENDER_DPI` |
-| Structured LLM | `ASSURA_OLLAMA_BASE_URL`, `ASSURA_OLLAMA_MODEL`, `ASSURA_LLM_CLOUD_FALLBACK_ENABLED`, `ASSURA_GROQ_API_KEY`, `ASSURA_GROQ_MODEL`, `ASSURA_OPENAI_API_KEY`, `ASSURA_OPENAI_MODEL`, `ASSURA_LLM_TIMEOUT_SECONDS`, `ASSURA_LLM_MAX_RETRIES`, `ASSURA_LLM_RETRY_MAX_DELAY_SECONDS` |
+| Structured LLM | `ASSURA_OLLAMA_BASE_URL`, `ASSURA_OLLAMA_MODEL`, `ASSURA_OLLAMA_MAX_RETRIES`, `ASSURA_LLM_CLOUD_FALLBACK_ENABLED`, `ASSURA_GROQ_API_KEY`, `ASSURA_GROQ_MODEL`, `ASSURA_OPENAI_API_KEY`, `ASSURA_OPENAI_MODEL`, `ASSURA_LLM_TIMEOUT_SECONDS`, `ASSURA_LLM_MAX_RETRIES`, `ASSURA_LLM_RETRY_MAX_DELAY_SECONDS` |
 | Sarvam | `ASSURA_SARVAM_API_KEY`, `ASSURA_SARVAM_BASE_URL`, `ASSURA_SARVAM_TIMEOUT_SECONDS`, `ASSURA_SARVAM_MIN_CONFIDENCE`, `ASSURA_SARVAM_STT_MODEL`, `ASSURA_SARVAM_TRANSLATION_MODEL`, `ASSURA_SARVAM_TTS_MODEL`, `ASSURA_SARVAM_TTS_SPEAKER` |
 | Jobs | `ASSURA_JOBS_ENABLED`, `ASSURA_JOB_POLL_INTERVAL_SECONDS`, `ASSURA_JOB_MAX_ATTEMPTS`, `ASSURA_JOB_LEASE_SECONDS`, `ASSURA_JOB_RETRY_BACKOFF_SECONDS` |
 
@@ -589,9 +591,10 @@ rider saves their own profile), `partner_platform` (consented platform data), or
 - The summary is generated from extracted facts only. If the LLM fails or
   returns malformed output, a deterministic template summary is stored instead,
   so policy detail still loads. `model_provider` / `model_name` record origin.
-- Transient provider failures (`429`, `5xx`, timeouts) are retried a bounded
-  number of times (`ASSURA_LLM_MAX_RETRIES`), then the router advances to the
-  next eligible provider. Cloud fallback is opt-in and local-only. Missing
+- Transient failures from local Ollama (`429`, `5xx`, timeouts) use the
+  `ASSURA_OLLAMA_MAX_RETRIES` budget (zero by default). Hosted providers use
+  `ASSURA_LLM_MAX_RETRIES`; the router then advances to the next eligible
+  provider. Cloud fallback is opt-in and local-only. Missing
   local model configuration yields `llm_not_configured`; malformed output is
   rejected rather than stored as unsupported claims.
 

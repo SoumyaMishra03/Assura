@@ -213,6 +213,28 @@ def test_timeout_is_typed_and_retryable(settings):
         client.generate_structured("task", "instructions", {}, Answer)
 
 
+def test_ollama_timeout_uses_one_attempt_by_default(settings):
+    calls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    client, sleeps = _llm_provider(
+        settings,
+        handler,
+        provider="ollama",
+        model=settings.ollama_model,
+        api_key=None,
+        retries=settings.ollama_max_retries,
+    )
+    with pytest.raises(ProviderTimeoutError):
+        client.generate_structured("claim_intake", "instructions", {}, Answer)
+
+    assert calls["count"] == 1
+    assert sleeps == []
+
+
 def test_non_retryable_provider_error_is_typed(settings):
     calls = {"count": 0}
 

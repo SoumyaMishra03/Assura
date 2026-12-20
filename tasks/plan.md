@@ -442,3 +442,75 @@ Spec: `spec/SPEC-policy-audio-localization.md`
 - Frontend tests mock translation, synthesis, and playback; no live provider
   call is made.
 - Full frontend tests, typecheck, build, Ruff, and focused backend tests pass.
+
+---
+
+# Plan: local-llm-demo-reliability — Delta
+
+Status: completed
+Spec: `spec/SPEC-local-llm-demo-reliability.md`
+
+## Objective
+
+Keep claim extraction and policy-page classification on local Ollama while
+avoiding the current repeated 45-second timeouts. Preserve strict structured
+validation, all existing routes, and the disabled-by-default cloud fallback.
+
+## Implementation Order
+
+1. Set `qwen2.5:3b` as the default Ollama model while preserving the `.env`
+   override; update the local demo `.env`, `.env.example`, and setup docs.
+2. Add `ollama_max_retries` with a default of zero and pass it only to the
+   Ollama adapter. Leave hosted-provider retry configuration unchanged.
+3. Add settings/factory/provider tests for model defaults, environment
+   overrides, retry isolation, and one-attempt local timeout behavior.
+4. Run synthetic, schema-constrained claim and policy prompts through the
+   configured local adapter and confirm each finishes under the existing
+   45-second timeout.
+5. Run focused provider, claim, policy, and settings tests; Ruff, formatting,
+   `git diff --check`, and the frontend regression suite.
+
+## Dependencies and Parallelism
+
+Configuration must precede factory wiring. Tests and documentation depend on
+the final setting names. Synthetic model probes and unit tests can be run
+independently after wiring; API/worker smoke checks follow those results.
+
+## Risks and Mitigations
+
+- **Model accuracy tradeoff:** `qwen2.5:3b` is smaller than the existing 7B
+  model. Verify both response schemas with synthetic claim and policy inputs;
+  keep environment override available for local comparison.
+- **Timeout amplification:** Local Ollama gets no adapter-level retry; policy
+  jobs retain their existing retry policy. Keep the current 45-second timeout.
+- **Privacy:** Do not enable cloud fallback or log prompts, transcripts, policy
+  text, or model output.
+- **Environment checks:** The full backend suite has existing native Pillow /
+  lxml failures; focused tests are the acceptance gate, with environment-only
+  failures documented separately.
+
+## Files Expected
+
+- `backend/app/shared/core/config.py`
+- `backend/app/shared/factory.py`
+- `backend/.env`
+- `backend/.env.example`
+- `backend/README.md`
+- `backend/tests/unit/test_shared_core.py`
+- `backend/tests/unit/test_providers.py`
+
+## Verification Commands
+
+From the repository root in PowerShell:
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -m pytest tests/unit/test_shared_core.py tests/unit/test_providers.py tests/unit/test_voice_api.py tests/unit/test_policies_api.py
+.\.venv\Scripts\ruff.exe check app tests
+.\.venv\Scripts\ruff.exe format --check app tests
+
+Set-Location ..\frontend
+npm test -- --run
+npm run typecheck
+npm run build
+```

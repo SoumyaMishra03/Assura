@@ -93,6 +93,7 @@ def test_settings_accept_documented_log_file_environment_aliases(
         {"min_native_text_chars": 0},
         {"pdf_render_dpi": 50},
         {"llm_max_retries": 10},
+        {"ollama_max_retries": 10},
         {"job_lease_seconds": 5},
         {"max_clauses_per_page": 0},
     ],
@@ -128,6 +129,42 @@ def test_local_voice_extraction_client_is_ollama_only(settings):
 
     assert isinstance(local_client, OpenAICompatibleChatProvider)
     assert local_client.provider == "ollama"
+    assert local_client.model == "qwen2.5:3b"
+    assert local_client._max_retries == 0
+
+
+def test_local_llm_factory_keeps_ollama_retries_separate(settings):
+    from app.shared.factory import _build_llm_client
+
+    client = _build_llm_client(
+        settings.model_copy(update={"llm_max_retries": 2, "ollama_max_retries": 0})
+    )
+    local, groq, openai = client._providers
+
+    assert local.provider == "ollama"
+    assert local._max_retries == 0
+    assert groq._max_retries == 2
+    assert openai._max_retries == 2
+    assert client._cloud_fallback_enabled is False
+
+
+def test_settings_default_local_model_and_retries(tmp_path):
+    settings = _settings(tmp_path)
+
+    assert settings.ollama_model == "qwen2.5:3b"
+    assert settings.ollama_max_retries == 0
+    assert settings.llm_timeout_seconds == 45
+    assert settings.llm_max_retries == 1
+
+
+def test_settings_accept_local_model_and_retry_overrides(monkeypatch):
+    monkeypatch.setenv("ASSURA_OLLAMA_MODEL", "qwen2.5:7b")
+    monkeypatch.setenv("ASSURA_OLLAMA_MAX_RETRIES", "1")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.ollama_model == "qwen2.5:7b"
+    assert settings.ollama_max_retries == 1
 
 
 def test_rider_header_dependencies_validate_uuids():

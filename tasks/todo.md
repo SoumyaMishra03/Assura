@@ -268,3 +268,56 @@ Spec: `spec/SPEC-policy-audio-localization.md`
     recorded separately.
   - Verify: Commands and outcomes are summarized in the implementation report.
   - Files: No additional files.
+
+---
+
+# Tasks: local-llm-demo-reliability — Delta
+
+Plan: `tasks/plan.md`
+Spec: `spec/SPEC-local-llm-demo-reliability.md`
+
+- [x] Task: Update the local model defaults and setup documentation.
+  - Acceptance: `qwen2.5:3b` is the settings default and documented local
+    default; `.env.example` uses the 3B model and `ASSURA_OLLAMA_MAX_RETRIES=0`;
+    the local `.env` is updated without touching credentials. The 45-second
+    timeout and cloud-fallback default remain unchanged.
+  - Verify: Settings tests cover defaults and environment overrides; inspect
+    only the named non-secret environment keys.
+  - Files: `backend/app/shared/core/config.py`, `backend/.env`,
+    `backend/.env.example`, `backend/README.md`.
+
+- [x] Task: Apply the Ollama-specific retry budget in provider construction.
+  - Acceptance: The local Ollama adapter gets zero retries by default; hosted
+    providers retain `llm_max_retries` and cloud fallback remains disabled.
+  - Verify: Factory tests inspect each provider's retry configuration.
+  - Files: `backend/app/shared/factory.py`,
+    `backend/tests/unit/test_shared_core.py`.
+
+- [x] Task: Add regression coverage for a single local timeout attempt.
+  - Acceptance: An Ollama timeout with zero retries makes one request and
+    returns the existing safe timeout error; hosted retry behavior is
+    unchanged.
+  - Verify: Mock-transport tests count requests and assert no prompt or model
+    response is logged.
+  - Files: `backend/tests/unit/test_providers.py`.
+
+- [x] Task: Verify both structured tasks on local Ollama.
+  - Acceptance: Synthetic Hindi claim extraction and synthetic policy-page
+    classification return their existing Pydantic models within 45 seconds
+    through the configured local model.
+  - Verify: Use the app's configured Ollama client with synthetic-only
+    payloads; no Sarvam, cloud LLM, or database writes.
+  - Files: No additional files.
+
+- [x] Task: Run focused and regression checks.
+  - Acceptance: Relevant backend tests, Ruff, format check, frontend tests,
+    typecheck, build, and `git diff --check` pass. Existing full-backend native
+    dependency blockers are documented.
+  - Verify:
+    `.\.venv\Scripts\python.exe -m pytest tests/unit/test_shared_core.py tests/unit/test_providers.py tests/unit/test_voice_api.py tests/unit/test_policies_api.py`
+    `.\.venv\Scripts\ruff.exe check app tests`
+    `.\.venv\Scripts\ruff.exe format --check app tests`
+    `npm test -- --run`
+    `npm run typecheck`
+    `npm run build`
+  - Files: No additional files.
