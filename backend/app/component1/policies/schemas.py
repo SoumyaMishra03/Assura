@@ -180,6 +180,23 @@ class BehaviorUpsertIn(BaseModel):
     profile_source: ProfileSource = "rider_reported"
 
 
+class BehaviorVoiceDraftIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    transcript: str = Field(min_length=1, max_length=2000)
+    language_code: str = Field(min_length=2, max_length=16)
+
+
+class BehaviorVoiceDraftOut(BaseModel):
+    observation_days: int | None
+    average_shift_hours: float | None
+    night_shift_pct: float | None
+    rainy_shift_pct: float | None
+    high_risk_area_shift_pct: float | None
+    monthly_bandh_exposure: int | None
+    missing_fields: list[str]
+
+
 class BehaviorOut(BaseModel):
     rider_id: UUID
     observation_days: int

@@ -7,8 +7,10 @@ from uuid import uuid4
 import pytest
 from app.component1.policies.categories import CATEGORIES
 from app.shared.core.errors import ExtractionError, ProviderError
+from app.shared.deps import get_local_llm_client, get_text_translation_provider
 from app.shared.factory import create_app
 from app.shared.providers.fakes import FakeStructuredLLMClient, FakeVoiceProvider
+from app.shared.providers.translation import TranslationResult
 
 from tests.conftest import (
     PDF_BYTES,
@@ -18,6 +20,25 @@ from tests.conftest import (
     classification_for_pages,
     default_summary_response,
 )
+
+
+class FakeBehaviorTranslator:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str]] = []
+
+    def translate(
+        self,
+        text: str,
+        *,
+        source_language_code: str,
+        target_language_code: str,
+    ) -> TranslationResult:
+        self.calls.append((text, source_language_code, target_language_code))
+        return TranslationResult(
+            translated_text="I work eight hours each day.",
+            source_language_code=source_language_code,
+            target_language_code=target_language_code,
+        )
 
 
 def _upload(
@@ -238,7 +259,6 @@ def test_behavior_profile_put_and_get(client):
     assert invalid.status_code == 422
     body = invalid.json()
     assert body["error"]["code"] == "validation_error"
-    # Submitted values are never echoed in validation errors.
     assert "180" not in invalid.text
     assert "nope" not in invalid.text
 
@@ -248,6 +268,95 @@ def test_behavior_profile_put_and_get(client):
         json=payload,
     )
     assert mismatch.status_code == 403
+
+
+def test_behavior_voice_draft_is_not_persisted(client):
+    headers = {"X-Rider-Id": str(RIDER_1)}
+    translator = FakeBehaviorTranslator()
+    llm = FakeStructuredLLMClient(
+        responses={
+            "behavior_profile_voice_extraction": {
+                "observation_days": 30,
+                "average_shift_hours": 8,
+                "night_shift_pct": None,
+                "rainy_shift_pct": 20,
+                "high_risk_area_shift_pct": None,
+                "monthly_bandh_exposure": 2,
+            }
+        }
+    )
+    client.app.dependency_overrides[get_text_translation_provider] = lambda: translator
+    client.app.dependency_overrides[get_local_llm_client] = lambda: llm
+
+    before = client.get(f"/api/v1/riders/{RIDER_1}/behavior", headers=headers)
+    response = client.post(
+        f"/api/v1/riders/{RIDER_1}/behavior-drafts",
+        headers=headers,
+        json={
+            "transcript": "मैं रोज़ आठ घंटे काम करता हूँ।",
+            "language_code": "hi-IN",
+        },
+    )
+    after = client.get(f"/api/v1/riders/{RIDER_1}/behavior", headers=headers)
+
+    assert before.status_code == 404
+    assert response.status_code == 200
+    assert response.json() == {
+        "observation_days": 30,
+        "average_shift_hours": 8,
+        "night_shift_pct": None,
+        "rainy_shift_pct": 20,
+        "high_risk_area_shift_pct": None,
+        "monthly_bandh_exposure": 2,
+        "missing_fields": ["night_shift_pct", "high_risk_area_shift_pct"],
+    }
+    assert after.status_code == 404
+    assert translator.calls == [("मैं रोज़ आठ घंटे काम करता हूँ।", "hi-IN", "en-IN")]
+    assert llm.calls[0][1]["transcript"] == "I work eight hours each day."
+
+
+def test_behavior_voice_draft_enforces_rider_scope_and_locale(client):
+    translator = FakeBehaviorTranslator()
+    llm = FakeStructuredLLMClient(default={})
+    client.app.dependency_overrides[get_text_translation_provider] = lambda: translator
+    client.app.dependency_overrides[get_local_llm_client] = lambda: llm
+
+    mismatch = client.post(
+        f"/api/v1/riders/{RIDER_1}/behavior-drafts",
+        headers={"X-Rider-Id": str(RIDER_2)},
+        json={"transcript": "I work eight hours.", "language_code": "en-IN"},
+    )
+    unsupported = client.post(
+        f"/api/v1/riders/{RIDER_1}/behavior-drafts",
+        headers={"X-Rider-Id": str(RIDER_1)},
+        json={"transcript": "I work eight hours.", "language_code": "fr-FR"},
+    )
+    blank_transcript = client.post(
+        f"/api/v1/riders/{RIDER_1}/behavior-drafts",
+        headers={"X-Rider-Id": str(RIDER_1)},
+        json={"transcript": "   ", "language_code": "en-IN"},
+    )
+    oversized_transcript = client.post(
+        f"/api/v1/riders/{RIDER_1}/behavior-drafts",
+        headers={"X-Rider-Id": str(RIDER_1)},
+        json={"transcript": "a" * 2001, "language_code": "en-IN"},
+    )
+
+    assert mismatch.status_code == 403
+    assert mismatch.json()["error"]["code"] == "rider_scope_mismatch"
+    assert unsupported.status_code == 422
+    assert unsupported.json()["error"]["code"] == "unsupported_speech_language"
+    assert blank_transcript.status_code == 422
+    assert oversized_transcript.status_code == 422
+    assert translator.calls == []
+    assert llm.calls == []
+
+
+def test_behavior_voice_draft_route_is_documented(client):
+    response = client.get("/openapi.json")
+
+    assert response.status_code == 200
+    assert "/api/v1/riders/{rider_id}/behavior-drafts" in response.json()["paths"]
 
 
 def test_failed_document_can_be_retried(

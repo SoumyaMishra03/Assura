@@ -54,6 +54,81 @@ describe("frontend API client", () => {
     expect(body.get("file")).toBe(audio);
   });
 
+  it("loads the shared voice language catalog with rider scope", async () => {
+    const catalog = {
+      languages: [
+        {
+          code: "en-IN",
+          label: "English (India)",
+          speech_input: true,
+          translation: true,
+          speech_output: true,
+        },
+      ],
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(catalog));
+
+    await expect(api.voiceLanguages()).resolves.toEqual(catalog);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/api/v1/voice/languages");
+    expect(new Headers(init.headers).get("X-Rider-Id")).toBe(RIDER_ID);
+  });
+
+  it("translates selected text through the shared voice endpoint", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        translated_text: "नमस्ते",
+        source_language_code: "en-IN",
+        target_language_code: "hi-IN",
+      }),
+    );
+
+    await expect(api.translate("Hello", "en-IN", "hi-IN")).resolves.toEqual({
+      translated_text: "नमस्ते",
+      source_language_code: "en-IN",
+      target_language_code: "hi-IN",
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/api/v1/voice/translations");
+    expect(new Headers(init.headers).get("X-Rider-Id")).toBe(RIDER_ID);
+    expect(JSON.parse(init.body as string)).toEqual({
+      text: "Hello",
+      source_language_code: "en-IN",
+      target_language_code: "hi-IN",
+    });
+  });
+
+  it("extracts a non-persistent behavior draft with rider scope", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        observation_days: 30,
+        average_shift_hours: 8,
+        night_shift_pct: null,
+        rainy_shift_pct: 20,
+        high_risk_area_shift_pct: null,
+        monthly_bandh_exposure: 2,
+        missing_fields: ["night_shift_pct", "high_risk_area_shift_pct"],
+      }),
+    );
+
+    await expect(
+      api.extractBehaviorDraft("मैं रोज़ आठ घंटे काम करता हूँ।", "hi-IN"),
+    ).resolves.toMatchObject({
+      observation_days: 30,
+      missing_fields: ["night_shift_pct", "high_risk_area_shift_pct"],
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain(`/api/v1/riders/${RIDER_ID}/behavior-drafts`);
+    expect(new Headers(init.headers).get("X-Rider-Id")).toBe(RIDER_ID);
+    expect(JSON.parse(init.body as string)).toEqual({
+      transcript: "मैं रोज़ आठ घंटे काम करता हूँ।",
+      language_code: "hi-IN",
+    });
+  });
+
   it("uploads evidence with the backend's multipart field names", async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ duplicate: false, checklist: [], evidence: {} }, 201),

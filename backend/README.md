@@ -149,7 +149,7 @@ New generated summaries and readiness reports store the actual provider and
 model. Existing demo/history records labeled `openrouter` are left unchanged.
 
 Set `ASSURA_SARVAM_API_KEY` to test speech transcription and synthesis. Voice
-defaults use Saaras `saarika:v2` for transcription and Bulbul `bulbul:v3` with
+defaults use Saaras `saaras:v4` in transcribe mode and Bulbul `bulbul:v3` with
 the `shubh` speaker for synthesis; choose a speaker supported by the selected
 TTS model. Health checks, the seeded policy register, and deterministic
 recommendations can be tested without provider credentials. Keep
@@ -212,7 +212,7 @@ All settings use the `ASSURA_` prefix and are read from the environment or
 | Storage and limits | `ASSURA_STORAGE_ROOT`, `ASSURA_MAX_UPLOAD_BYTES`, `ASSURA_MAX_DOCUMENT_PAGES`, `ASSURA_MAX_PAGE_CHARS` |
 | OCR | `ASSURA_TESSERACT_CMD`, `ASSURA_OCR_MIN_CONFIDENCE`, `ASSURA_MIN_NATIVE_TEXT_CHARS`, `ASSURA_PDF_RENDER_DPI` |
 | Structured LLM | `ASSURA_OLLAMA_BASE_URL`, `ASSURA_OLLAMA_MODEL`, `ASSURA_LLM_CLOUD_FALLBACK_ENABLED`, `ASSURA_GROQ_API_KEY`, `ASSURA_GROQ_MODEL`, `ASSURA_OPENAI_API_KEY`, `ASSURA_OPENAI_MODEL`, `ASSURA_LLM_TIMEOUT_SECONDS`, `ASSURA_LLM_MAX_RETRIES`, `ASSURA_LLM_RETRY_MAX_DELAY_SECONDS` |
-| Sarvam | `ASSURA_SARVAM_API_KEY`, `ASSURA_SARVAM_BASE_URL`, `ASSURA_SARVAM_TIMEOUT_SECONDS`, `ASSURA_SARVAM_MIN_CONFIDENCE`, `ASSURA_SARVAM_STT_MODEL`, `ASSURA_SARVAM_TTS_MODEL`, `ASSURA_SARVAM_TTS_SPEAKER` |
+| Sarvam | `ASSURA_SARVAM_API_KEY`, `ASSURA_SARVAM_BASE_URL`, `ASSURA_SARVAM_TIMEOUT_SECONDS`, `ASSURA_SARVAM_MIN_CONFIDENCE`, `ASSURA_SARVAM_STT_MODEL`, `ASSURA_SARVAM_TRANSLATION_MODEL`, `ASSURA_SARVAM_TTS_MODEL`, `ASSURA_SARVAM_TTS_SPEAKER` |
 | Jobs | `ASSURA_JOBS_ENABLED`, `ASSURA_JOB_POLL_INTERVAL_SECONDS`, `ASSURA_JOB_MAX_ATTEMPTS`, `ASSURA_JOB_LEASE_SECONDS`, `ASSURA_JOB_RETRY_BACKOFF_SECONDS` |
 
 For local browser testing, set the allowed Vite origins in `backend/.env` and

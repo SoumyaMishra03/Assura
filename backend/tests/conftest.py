@@ -413,6 +413,7 @@ def app(settings, session_factory, fake_llm, memory_storage, stub_extractor):
         storage=memory_storage,
         extractor=stub_extractor,
         llm_client=fake_llm,
+        local_llm_client=fake_llm,
         voice_provider=FakeVoiceProvider(),
         inline_jobs=True,
         run_worker=False,

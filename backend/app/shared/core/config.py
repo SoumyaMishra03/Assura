@@ -69,7 +69,8 @@ class Settings(BaseSettings):
     sarvam_base_url: str = "https://api.sarvam.ai"
     sarvam_timeout_seconds: float = Field(default=45.0, gt=0)
     sarvam_min_confidence: float = Field(default=0.5, ge=0, le=1)
-    sarvam_stt_model: str = "saarika:v2"
+    sarvam_stt_model: str = "saaras:v4"
+    sarvam_translation_model: str = "sarvam-translate:v1"
     sarvam_tts_model: str = "bulbul:v3"
     sarvam_tts_speaker: str = "shubh"
 

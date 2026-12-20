@@ -54,9 +54,18 @@ def test_settings_normalise_prefix_and_log_level(tmp_path):
     root_prefix = _settings(tmp_path, api_prefix="/", log_level="info")
     assert root_prefix.api_prefix == ""
     assert root_prefix.is_test is True
-    assert root_prefix.sarvam_stt_model == "saarika:v2"
+    assert root_prefix.sarvam_stt_model == "saaras:v4"
     assert root_prefix.sarvam_tts_model == "bulbul:v3"
     assert root_prefix.sarvam_tts_speaker == "shubh"
+    assert root_prefix.sarvam_translation_model == "sarvam-translate:v1"
+
+
+def test_settings_accept_sarvam_translation_model_environment_override(monkeypatch):
+    monkeypatch.setenv("ASSURA_SARVAM_TRANSLATION_MODEL", "sarvam-translate:custom")
+
+    configured = Settings(_env_file=None)
+
+    assert configured.sarvam_translation_model == "sarvam-translate:custom"
 
 
 def test_settings_accept_documented_log_file_environment_aliases(
@@ -107,6 +116,18 @@ def test_cloud_llm_fallback_is_restricted_to_local_demo_mode(tmp_path):
             environment="test",
             llm_cloud_fallback_enabled=True,
         )
+
+
+def test_local_voice_extraction_client_is_ollama_only(settings):
+    from app.shared.factory import _build_local_llm_client
+    from app.shared.providers.chat_completions import OpenAICompatibleChatProvider
+
+    local_client = _build_local_llm_client(
+        settings.model_copy(update={"llm_cloud_fallback_enabled": True})
+    )
+
+    assert isinstance(local_client, OpenAICompatibleChatProvider)
+    assert local_client.provider == "ollama"
 
 
 def test_rider_header_dependencies_validate_uuids():

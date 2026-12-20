@@ -86,6 +86,7 @@ class SarvamVoiceProvider:
                     files={"file": (filename, audio, "application/octet-stream")},
                     data={
                         "model": self._settings.sarvam_stt_model,
+                        "mode": "transcribe",
                         "language_code": language,
                     },
                 )
@@ -95,8 +96,16 @@ class SarvamVoiceProvider:
             raise ProviderError("Voice provider is unavailable.") from exc
 
         if response.status_code == 429 or response.status_code >= 500:
+            logger.warning(
+                "sarvam_transcription_provider_unavailable",
+                extra={"status_code": response.status_code},
+            )
             raise ProviderError("Voice provider is temporarily unavailable.")
         if response.status_code >= 400:
+            logger.warning(
+                "sarvam_transcription_request_rejected",
+                extra={"status_code": response.status_code},
+            )
             raise ProviderError(
                 "Voice provider rejected the request.",
                 code="provider_request_rejected",

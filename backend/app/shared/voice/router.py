@@ -10,9 +10,21 @@ from starlette.concurrency import run_in_threadpool
 
 from app.shared.core.config import Settings
 from app.shared.core.errors import FileTooLargeError, ValidationAppError
-from app.shared.deps import DbSession, RiderHeader, get_settings_dep
+from app.shared.deps import (
+    DbSession,
+    RiderHeader,
+    get_settings_dep,
+    get_text_translation_provider,
+)
 from app.shared.files import clean_filename
 from app.shared.providers.sarvam import VoiceProvider
+from app.shared.providers.translation import TextTranslationProvider
+from app.shared.voice.languages import SUPPORTED_VOICE_LANGUAGES, supports_translation
+from app.shared.voice.schemas import (
+    TranslationIn,
+    TranslationOut,
+    VoiceLanguageCatalogOut,
+)
 
 router = APIRouter(prefix="/voice", tags=["voice"])
 
@@ -34,6 +46,37 @@ class SynthesisIn(BaseModel):
 
 def get_voice_provider(request: Request) -> VoiceProvider:
     return request.app.state.voice_provider
+
+
+@router.get("/languages", response_model=VoiceLanguageCatalogOut)
+def get_voice_languages(_rider: RiderHeader) -> VoiceLanguageCatalogOut:
+    return VoiceLanguageCatalogOut(languages=list(SUPPORTED_VOICE_LANGUAGES))
+
+
+@router.post("/translations", response_model=TranslationOut)
+async def translate_text(
+    payload: TranslationIn,
+    _rider: RiderHeader,
+    provider: Annotated[TextTranslationProvider, Depends(get_text_translation_provider)],
+) -> TranslationOut:
+    if not supports_translation(payload.source_language_code) or not supports_translation(
+        payload.target_language_code
+    ):
+        raise ValidationAppError(
+            "Translation language is not supported.",
+            code="unsupported_translation_language",
+        )
+    result = await run_in_threadpool(
+        provider.translate,
+        payload.text,
+        source_language_code=payload.source_language_code,
+        target_language_code=payload.target_language_code,
+    )
+    return TranslationOut(
+        translated_text=result.translated_text,
+        source_language_code=result.source_language_code,
+        target_language_code=result.target_language_code,
+    )
 
 
 @router.post("/transcriptions", response_model=TranscriptionOut)

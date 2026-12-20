@@ -62,13 +62,7 @@ def _build_llm_client(settings: Settings) -> StructuredLLMClient:
     }
     return FallbackStructuredLLMClient(
         [
-            OpenAICompatibleChatProvider(
-                provider="ollama",
-                base_url=settings.ollama_base_url or OLLAMA_BASE_URL,
-                model=settings.ollama_model,
-                api_key=None,
-                **provider_options,
-            ),
+            _build_local_llm_client(settings),
             OpenAICompatibleChatProvider(
                 provider="groq",
                 base_url=GROQ_BASE_URL,
@@ -88,6 +82,18 @@ def _build_llm_client(settings: Settings) -> StructuredLLMClient:
     )
 
 
+def _build_local_llm_client(settings: Settings) -> OpenAICompatibleChatProvider:
+    return OpenAICompatibleChatProvider(
+        provider="ollama",
+        base_url=settings.ollama_base_url or OLLAMA_BASE_URL,
+        model=settings.ollama_model,
+        api_key=None,
+        timeout_seconds=settings.llm_timeout_seconds,
+        max_retries=settings.llm_max_retries,
+        retry_max_delay_seconds=settings.llm_retry_max_delay_seconds,
+    )
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -95,6 +101,7 @@ def create_app(
     storage: FileStorage | None = None,
     extractor: Any | None = None,
     llm_client: StructuredLLMClient | None = None,
+    local_llm_client: StructuredLLMClient | None = None,
     voice_provider: VoiceProvider | None = None,
     policy_context_reader_factory: PolicyContextReaderFactory | None = None,
     ocr_engine: Any | None = None,
@@ -119,6 +126,7 @@ def create_app(
 
     storage_impl: FileStorage = storage or LocalFileStorage(settings.storage_root)
     llm_impl = llm_client or _build_llm_client(settings)
+    local_llm_impl = local_llm_client or _build_local_llm_client(settings)
     voice_impl: VoiceProvider = voice_provider or SarvamVoiceProvider(settings)
     extractor_impl = extractor or DocumentExtractor(
         settings,
@@ -227,6 +235,7 @@ def create_app(
     app.state.clause_classifier = classifier_impl
     app.state.summary_generator = summary_impl
     app.state.llm_client = llm_impl
+    app.state.local_llm_client = local_llm_impl
     app.state.voice_provider = voice_impl
     app.state.job_queue = queue
     app.state.policy_intake_service = intake_service

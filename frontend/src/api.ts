@@ -7,12 +7,16 @@ import type {
   ClaimIntakeRequest,
   ClaimLog,
   BehaviorProfile,
+  BehaviorVoiceDraft,
+  BehaviorVoiceDraftRequest,
   DocumentStatus,
   EvidenceType,
   EvidenceUpload,
   PolicyDetail,
   PolicyList,
   RecommendationRun,
+  TranslationOut,
+  VoiceLanguageCatalog,
 } from "./types";
 
 const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000").replace(
@@ -90,6 +94,24 @@ export const api = {
       { method: "POST" },
     ),
   behavior: () => request<BehaviorProfile>(`/riders/${RIDER_ID}/behavior`),
+  voiceLanguages: () => request<VoiceLanguageCatalog>("/voice/languages"),
+  translate: (text: string, sourceLanguageCode: string, targetLanguageCode: string) =>
+    request<TranslationOut>("/voice/translations", {
+      method: "POST",
+      body: JSON.stringify({
+        text,
+        source_language_code: sourceLanguageCode,
+        target_language_code: targetLanguageCode,
+      }),
+    }),
+  extractBehaviorDraft: (transcript: string, languageCode: string) =>
+    request<BehaviorVoiceDraft>(`/riders/${RIDER_ID}/behavior-drafts`, {
+      method: "POST",
+      body: JSON.stringify({
+        transcript,
+        language_code: languageCode,
+      } satisfies BehaviorVoiceDraftRequest),
+    }),
   saveBehavior: (profile: Omit<BehaviorProfile, "rider_id" | "updated_at" | "data_notice">) =>
     request<BehaviorProfile>(`/riders/${RIDER_ID}/behavior`, {
       method: "PUT",

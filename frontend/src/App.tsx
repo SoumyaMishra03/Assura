@@ -11,11 +11,13 @@ import {
   FileText,
   Info,
   LoaderCircle,
+  Mic,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
   Sparkles,
+  Square,
   Upload,
   Volume2,
   X,
@@ -35,10 +37,12 @@ import { DEMO_BEHAVIOR, DEMO_DETAIL, DEMO_POLICIES } from "./demo";
 import scooterRider from "../../img/drawing-man-riding-scooter-with-box-front_349618-44625.avif";
 import type {
   BehaviorProfile,
+  BehaviorVoiceDraft,
   DocumentStatus,
   PolicyDetail,
   PolicyListItem,
   RecommendationRun,
+  VoiceLanguage,
 } from "./types";
 
 type View = "desk" | "policies" | "recommendations" | "claim" | "evidence" | "report";
@@ -77,6 +81,68 @@ function formatMoney(value: number | null | undefined) {
     currency: "INR",
     maximumFractionDigits: 0,
   }).format(value);
+}
+
+const SPEECH_TEXT_LIMIT = 2000;
+const ENGLISH_SPEECH_LANGUAGE: VoiceLanguage = {
+  code: "en-IN",
+  label: "English (India)",
+  speech_input: false,
+  translation: false,
+  speech_output: true,
+};
+
+function splitSpeechText(value: string): string[] {
+  const text = value.trim();
+  if (!text) return [];
+
+  const chunks: string[] = [];
+  let current = "";
+  const flush = () => {
+    if (current.trim()) chunks.push(current.trim());
+    current = "";
+  };
+  const units = text.split(/(?<=[.!?।！？])\s+|\n+/u).filter(Boolean);
+
+  for (const unit of units) {
+    if (unit.length <= SPEECH_TEXT_LIMIT) {
+      if (current && current.length + unit.length + 1 > SPEECH_TEXT_LIMIT) flush();
+      current = current ? `${current} ${unit}` : unit;
+      continue;
+    }
+
+    for (const word of unit.match(/\S+\s*/gu) ?? [unit]) {
+      if (word.trim().length > SPEECH_TEXT_LIMIT) {
+        throw new Error("A policy text segment is too long to prepare for audio.");
+      }
+      if (current && current.length + word.length > SPEECH_TEXT_LIMIT) flush();
+      current += word;
+    }
+  }
+
+  flush();
+  return chunks;
+}
+
+function policySummarySpeechSegments(
+  summary: NonNullable<PolicyDetail["summary"]>,
+  sourceDisclaimer: string,
+): string[] {
+  const highlights: [string, string[]][] = [
+    ["Coverage noted", summary.important_coverage],
+    ["Exclusions noted", summary.important_exclusions],
+    ["Conditions noted", summary.important_conditions],
+  ];
+  const disclaimers = [
+    ...new Set([summary.disclaimer, sourceDisclaimer].map((value) => value.trim()).filter(Boolean)),
+  ];
+  return [
+    `Policy summary. ${summary.summary_text}`,
+    ...highlights
+      .filter(([, items]) => items.length > 0)
+      .map(([label, items]) => `${label}. ${items.join(". ")}`),
+    ...disclaimers.map((disclaimer) => `Important disclaimer. ${disclaimer}`),
+  ];
 }
 
 function ErrorNotice({
@@ -183,6 +249,9 @@ function App() {
   const [recommendationsBusy, setRecommendationsBusy] = useState(false);
   const [audioBusy, setAudioBusy] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioGenerationRef = useRef(0);
+  const activeAudioUrlRef = useRef<string | null>(null);
+  const cancelAudioRef = useRef<(() => void) | null>(null);
   const errorNoticeRef = useRef<HTMLDivElement | null>(null);
 
   const loadPolicies = useCallback(async () => {
@@ -309,6 +378,31 @@ function App() {
     setBehaviorIsDemo(false);
   };
 
+  const applyBehaviorVoiceDraft = (draft: BehaviorVoiceDraft) => {
+    const hasValues = [
+      draft.observation_days,
+      draft.average_shift_hours,
+      draft.night_shift_pct,
+      draft.rainy_shift_pct,
+      draft.high_risk_area_shift_pct,
+      draft.monthly_bandh_exposure,
+    ].some((value) => value !== null);
+    if (!hasValues) return;
+
+    setBehavior((current) => ({
+      ...current,
+      observation_days: draft.observation_days ?? current.observation_days,
+      average_shift_hours: draft.average_shift_hours ?? current.average_shift_hours,
+      night_shift_pct: draft.night_shift_pct ?? current.night_shift_pct,
+      rainy_shift_pct: draft.rainy_shift_pct ?? current.rainy_shift_pct,
+      high_risk_area_shift_pct:
+        draft.high_risk_area_shift_pct ?? current.high_risk_area_shift_pct,
+      monthly_bandh_exposure: draft.monthly_bandh_exposure ?? current.monthly_bandh_exposure,
+      profile_source: "rider_reported",
+    }));
+    setBehaviorIsDemo(false);
+  };
+
   const saveBehavior = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setProfileSaving(true);
@@ -349,21 +443,99 @@ function App() {
     }
   };
 
-  const speak = async (text: string) => {
+  const stopAudio = useCallback(() => {
+    audioGenerationRef.current += 1;
+    cancelAudioRef.current?.();
+    cancelAudioRef.current = null;
+    setAudioBusy(false);
+  }, []);
+
+  useEffect(() => {
+    stopAudio();
+  }, [selectedPolicyId, stopAudio, view]);
+
+  const speak = useCallback(async (segments: string[], languageCode: string) => {
+    stopAudio();
+    const generation = audioGenerationRef.current;
     setAudioBusy(true);
     setError("");
+
+    const playUrl = (url: string) =>
+      new Promise<void>((resolve, reject) => {
+        const audio = audioRef.current;
+        if (!audio) {
+          URL.revokeObjectURL(url);
+          reject(new Error("Audio playback is not available."));
+          return;
+        }
+        let settled = false;
+        const finish = (reason?: Error) => {
+          if (settled) return;
+          settled = true;
+          audio.removeEventListener("ended", onEnded);
+          audio.removeEventListener("error", onError);
+          if (cancelAudioRef.current === cancel) cancelAudioRef.current = null;
+          if (activeAudioUrlRef.current === url) activeAudioUrlRef.current = null;
+          URL.revokeObjectURL(url);
+          if (reason) reject(reason);
+          else resolve();
+        };
+        const onEnded = () => finish();
+        const onError = () => finish(new Error("Audio playback failed. Try listening again."));
+        const cancel = () => {
+          audio.pause();
+          audio.removeAttribute("src");
+          finish();
+        };
+        activeAudioUrlRef.current = url;
+        cancelAudioRef.current = cancel;
+        audio.addEventListener("ended", onEnded, { once: true });
+        audio.addEventListener("error", onError, { once: true });
+        audio.src = url;
+        void audio.play().catch(() => onError());
+      });
+
     try {
-      const url = await api.synthesize(text, "en-IN");
-      if (audioRef.current) {
-        audioRef.current.src = url;
-        await audioRef.current.play();
+      for (const segment of segments) {
+        for (const sourceText of splitSpeechText(segment)) {
+          if (generation !== audioGenerationRef.current) return;
+          const localizedText =
+            languageCode === "en-IN"
+              ? sourceText
+              : (await api.translate(sourceText, "en-IN", languageCode)).translated_text;
+          if (generation !== audioGenerationRef.current) return;
+          for (const speechText of splitSpeechText(localizedText)) {
+            if (generation !== audioGenerationRef.current) return;
+            const url = await api.synthesize(speechText, languageCode);
+            if (generation !== audioGenerationRef.current) {
+              URL.revokeObjectURL(url);
+              return;
+            }
+            await playUrl(url);
+          }
+        }
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Audio could not be created.");
+      if (generation === audioGenerationRef.current) {
+        setError(reason instanceof Error ? reason.message : "Audio could not be created.");
+      }
     } finally {
-      setAudioBusy(false);
+      if (generation === audioGenerationRef.current) setAudioBusy(false);
     }
-  };
+  }, [stopAudio]);
+
+  useEffect(
+    () => () => {
+      audioGenerationRef.current += 1;
+      cancelAudioRef.current?.();
+      cancelAudioRef.current = null;
+      if (activeAudioUrlRef.current) {
+        URL.revokeObjectURL(activeAudioUrlRef.current);
+        activeAudioUrlRef.current = null;
+      }
+    },
+    [],
+  );
 
   const filteredPolicies = useMemo(() => {
     const query = searchText.trim().toLowerCase();
@@ -491,6 +663,7 @@ function App() {
               }}
               onUpload={() => setUploadOpen(true)}
               onSpeak={speak}
+              onStopAudio={stopAudio}
               audioBusy={audioBusy}
               usingDemo={usingDemoPolicies}
             />
@@ -501,6 +674,7 @@ function App() {
               behaviorIsDemo={behaviorIsDemo}
               run={recommendations}
               onBehaviorChange={updateBehavior}
+              onApplyBehaviorDraft={applyBehaviorVoiceDraft}
               onSaveBehavior={saveBehavior}
               onRecommend={makeRecommendations}
               profileSaving={profileSaving}
@@ -721,6 +895,7 @@ function PolicyLibrary({
   onBack,
   onUpload,
   onSpeak,
+  onStopAudio,
   audioBusy,
   usingDemo,
 }: {
@@ -733,11 +908,85 @@ function PolicyLibrary({
   onOpenPolicy: (id: string) => void;
   onBack: () => void;
   onUpload: () => void;
-  onSpeak: (text: string) => void;
+  onSpeak: (segments: string[], languageCode: string) => void;
+  onStopAudio: () => void;
   audioBusy: boolean;
   usingDemo: boolean;
 }) {
   const [activeGroup, setActiveGroup] = useState("all");
+  const [listeningLanguage, setListeningLanguage] = useState("en-IN");
+  const [outputLanguages, setOutputLanguages] = useState<VoiceLanguage[]>([
+    ENGLISH_SPEECH_LANGUAGE,
+  ]);
+  const [languageCatalogError, setLanguageCatalogError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void api.voiceLanguages().then(
+      (catalog) => {
+        if (!active) return;
+        const available = catalog.languages.filter(
+          (language) =>
+            language.speech_output && (language.code === "en-IN" || language.translation),
+        );
+        const options =
+          available.length > 0
+            ? available
+          : [ENGLISH_SPEECH_LANGUAGE];
+        setOutputLanguages(options);
+        setListeningLanguage((current) =>
+          options.some((language) => language.code === current)
+            ? current
+            : options.find((language) => language.code === "en-IN")?.code ??
+              options[0].code,
+        );
+      },
+      () => {
+        if (!active) return;
+        setOutputLanguages([ENGLISH_SPEECH_LANGUAGE]);
+        setListeningLanguage("en-IN");
+        setLanguageCatalogError("Language options could not load; English listening remains available.");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const languageSelector = (
+    <label className="policy-audio-language">
+      <span>Listen in</span>
+      <select
+        aria-label="Policy listening language"
+        onChange={(event) => {
+          onStopAudio();
+          setListeningLanguage(event.target.value);
+        }}
+        value={listeningLanguage}
+      >
+        {outputLanguages.map((language) => (
+          <option key={language.code} value={language.code}>
+            {language.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const listeningLanguageLabel =
+    outputLanguages.find((language) => language.code === listeningLanguage)?.label ??
+    listeningLanguage;
+  const policyAudioNotice = (
+    <p className="policy-audio-notice">
+      For regional audio, selected plain-language text is sent to Sarvam Translate and
+      text-to-speech. Original policy wording and citations stay unchanged.
+      {listeningLanguage !== "en-IN" && <span> AI-translated audio · {listeningLanguageLabel}</span>}
+    </p>
+  );
+  const audioStatus = audioBusy ? (
+    <span className="visually-hidden" role="status" aria-live="polite">
+      Policy audio is preparing or playing in {listeningLanguageLabel}. Use Stop audio to cancel.
+    </span>
+  ) : null;
 
   if (selectedPolicy) {
     const groups = [
@@ -772,7 +1021,34 @@ function PolicyLibrary({
 
         {selectedPolicy.summary && (
           <section className="summary-sheet">
-            <div className="summary-sheet__heading"><p className="eyebrow">PLAIN-LANGUAGE SUMMARY / GENERATED FROM PROVIDED CLAUSES</p><button className="sound-button" disabled={audioBusy} onClick={() => onSpeak(selectedPolicy.summary!.summary_text)}><Volume2 size={16} aria-hidden="true" />{audioBusy ? "Preparing…" : "Listen"}</button></div>
+            <div className="summary-sheet__heading">
+              <p className="eyebrow">PLAIN-LANGUAGE SUMMARY / GENERATED FROM PROVIDED CLAUSES</p>
+              <div className="policy-audio-controls">
+                {languageSelector}
+                <button
+                  aria-label={`Listen to policy summary in ${listeningLanguageLabel}`}
+                  className="sound-button"
+                  disabled={audioBusy}
+                  onClick={() =>
+                    onSpeak(
+                      policySummarySpeechSegments(selectedPolicy.summary!, selectedPolicy.disclaimer),
+                      listeningLanguage,
+                    )
+                  }
+                >
+                  <Volume2 size={16} aria-hidden="true" />
+                  {audioBusy ? "Preparing…" : "Listen"}
+                </button>
+                {audioBusy && (
+                  <button className="sound-button sound-button--stop" onClick={onStopAudio}>
+                    Stop audio
+                  </button>
+                )}
+                {audioStatus}
+              </div>
+            </div>
+            {policyAudioNotice}
+            {languageCatalogError && <p className="policy-audio-warning" role="status">{languageCatalogError}</p>}
             <p className="summary-sheet__text">{selectedPolicy.summary.summary_text}</p>
             <p className="summary-sheet__meta mono">GENERATED {formatDate(selectedPolicy.summary.generated_at)} · {selectedPolicy.summary.model_provider}{selectedPolicy.summary.model_name ? ` / ${selectedPolicy.summary.model_name}` : ""}</p>
             {(selectedPolicy.summary.important_coverage.length > 0 || selectedPolicy.summary.important_exclusions.length > 0 || selectedPolicy.summary.important_conditions.length > 0) && (
@@ -810,7 +1086,22 @@ function PolicyLibrary({
         </section>
 
         <section className="clauses-section">
-          <div className="section-label-row"><div><p className="eyebrow">DOCUMENT REGISTER / PAGE CITATIONS</p><h2 className="serif-heading">Original words, clearly cited</h2></div></div>
+          <div className="section-label-row">
+            <div><p className="eyebrow">DOCUMENT REGISTER / PAGE CITATIONS</p><h2 className="serif-heading">Original words, clearly cited</h2></div>
+            {!selectedPolicy.summary && (
+              <div className="policy-audio-controls policy-audio-controls--clauses">
+                {languageSelector}
+                {audioBusy && <button className="sound-button sound-button--stop" onClick={onStopAudio}>Stop audio</button>}
+                {audioStatus}
+              </div>
+            )}
+          </div>
+          {!selectedPolicy.summary && (
+            <>
+              {policyAudioNotice}
+              {languageCatalogError && <p className="policy-audio-warning" role="status">{languageCatalogError}</p>}
+            </>
+          )}
           <div className="filter-tabs" role="tablist" aria-label="Filter clauses by type">
             {groups.map((group) => (
               <button role="tab" aria-selected={activeGroup === group.id} key={group.id} className={cn(activeGroup === group.id && "is-active")} onClick={() => setActiveGroup(group.id)}>{group.label}</button>
@@ -824,7 +1115,35 @@ function PolicyLibrary({
                   <div className="clause-slip__body">
                     <div className="clause-slip__meta"><span className="eyebrow">{clause.category.replaceAll("_", " ")}</span><span className="mono">{clause.source.document_name} / P.{clause.source.page_number} / {clause.source.extraction_method.replaceAll("_", " ")}{clause.source.extraction_confidence == null ? "" : ` / ${(clause.source.extraction_confidence * 100).toFixed(0)}% CONFIDENCE`}</span></div>
                     <blockquote>“{clause.original_text}”</blockquote>
-                    <div className="explanation-note"><span>IN PLAIN WORDS</span><p>{clause.simplified_explanation}</p></div>
+                    <div className="explanation-note">
+                      <div className="explanation-note__heading">
+                        <span>IN PLAIN WORDS</span>
+                        <div>
+                          <button
+                            aria-label={`Listen to ${clause.category.replaceAll("_", " ")} explanation in ${listeningLanguageLabel}`}
+                            className="sound-button sound-button--small"
+                            disabled={audioBusy}
+                            onClick={() =>
+                              onSpeak(
+                                [
+                                  `${clause.category.replaceAll("_", " ")}. Page ${clause.source.page_number}. ${clause.simplified_explanation}`,
+                                ],
+                                listeningLanguage,
+                              )
+                            }
+                          >
+                            <Volume2 size={14} aria-hidden="true" />
+                            Listen
+                          </button>
+                          {audioBusy && (
+                            <button className="sound-button sound-button--stop" onClick={onStopAudio}>
+                              Stop
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p>{clause.simplified_explanation}</p>
+                    </div>
                   </div>
                 </article>
               ))}
@@ -867,11 +1186,342 @@ function PolicyLibrary({
   );
 }
 
+const behaviorVoiceFieldLabels: Record<string, string> = {
+  observation_days: "Observation window",
+  average_shift_hours: "Average shift",
+  night_shift_pct: "Night shifts",
+  rainy_shift_pct: "Rainy shifts",
+  high_risk_area_shift_pct: "High-risk area shifts",
+  monthly_bandh_exposure: "Bandh exposure",
+};
+
+function voiceFillErrorMessage(reason: unknown) {
+  if (reason instanceof DOMException && ["NotAllowedError", "SecurityError"].includes(reason.name)) {
+    return "Microphone access was denied. Allow microphone access in your browser settings, then try again or fill the fields manually.";
+  }
+  if (reason instanceof DOMException && reason.name === "NotFoundError") {
+    return "No microphone was found. Connect a microphone, then retry or fill the fields manually.";
+  }
+  if (reason instanceof DOMException && reason.name === "NotReadableError") {
+    return "The microphone is busy in another app. Close that app, then retry or fill the fields manually.";
+  }
+  if (reason instanceof ApiError) {
+    return `${reason.message} Your form entries are unchanged; you can retry or fill them manually.`;
+  }
+  if (reason instanceof Error && reason.message === "microphone_unavailable") {
+    return "This browser cannot record audio here. Use the form fields instead.";
+  }
+  if (reason instanceof Error && reason.message.startsWith("No speech was detected")) {
+    return reason.message;
+  }
+  return "Could not prepare a voice draft. Your form entries are unchanged; try again or fill them manually.";
+}
+
+function BehaviorVoiceFill({
+  onApplyDraft,
+}: {
+  onApplyDraft: (draft: BehaviorVoiceDraft) => void;
+}) {
+  const [languages, setLanguages] = useState<VoiceLanguage[]>([]);
+  const [languageCode, setLanguageCode] = useState("en-IN");
+  const [status, setStatus] = useState<
+    "idle" | "recording" | "transcribing" | "extracting" | "review"
+  >("idle");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [error, setError] = useState("");
+  const [transcript, setTranscript] = useState("");
+  const [draft, setDraft] = useState<BehaviorVoiceDraft | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const cancelledRef = useRef(false);
+  const mountedRef = useRef(true);
+  const autoStopTimerRef = useRef<number | null>(null);
+  const elapsedTimerRef = useRef<number | null>(null);
+
+  const clearRecordingTimers = useCallback(() => {
+    if (autoStopTimerRef.current !== null) {
+      window.clearTimeout(autoStopTimerRef.current);
+      autoStopTimerRef.current = null;
+    }
+    if (elapsedTimerRef.current !== null) {
+      window.clearInterval(elapsedTimerRef.current);
+      elapsedTimerRef.current = null;
+    }
+  }, []);
+
+  const releaseStream = useCallback(() => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    mountedRef.current = true;
+    api
+      .voiceLanguages()
+      .then((catalog) => {
+        if (!active) return;
+        const supported = catalog.languages.filter((language) => language.speech_input);
+        setLanguages(supported);
+        if (!supported.some((language) => language.code === "en-IN")) {
+          setLanguageCode(supported[0]?.code ?? "");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setError("Language options could not be loaded. Refresh the page or use the manual fields.");
+        }
+      });
+
+    return () => {
+      active = false;
+      mountedRef.current = false;
+      cancelledRef.current = true;
+      clearRecordingTimers();
+      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      releaseStream();
+    };
+  }, [clearRecordingTimers, releaseStream]);
+
+  const stopRecording = useCallback(() => {
+    clearRecordingTimers();
+    const recorder = recorderRef.current;
+    if (recorder?.state === "recording") {
+      setStatus("transcribing");
+      recorder.stop();
+    }
+  }, [clearRecordingTimers]);
+
+  const startRecording = async () => {
+    setError("");
+    setTranscript("");
+    setDraft(null);
+    setElapsedSeconds(0);
+    cancelledRef.current = false;
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setError(voiceFillErrorMessage(new Error("microphone_unavailable")));
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      chunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      const recordingLanguage = languageCode;
+      const startedAt = Date.now();
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        cancelledRef.current = true;
+        clearRecordingTimers();
+        releaseStream();
+        if (mountedRef.current) {
+          setError("Recording stopped unexpectedly. Try again or fill the fields manually.");
+          setStatus("idle");
+        }
+        if (recorder.state === "recording") recorder.stop();
+      };
+      recorder.onstop = () => {
+        releaseStream();
+        recorderRef.current = null;
+        if (cancelledRef.current || !mountedRef.current) {
+          chunksRef.current = [];
+          if (mountedRef.current) setStatus("idle");
+          return;
+        }
+        const recordedType = recorder.mimeType || "audio/webm";
+        const mediaType = recordedType.split(";")[0];
+        const audio = new Blob(chunksRef.current, { type: mediaType });
+        chunksRef.current = [];
+        if (!audio.size) {
+          setError("No audio was captured. Check your microphone and record again.");
+          setStatus("idle");
+          return;
+        }
+        const extension =
+          mediaType === "audio/mp4" ? "m4a" : mediaType === "audio/ogg" ? "ogg" : "webm";
+        const file = new File([audio], `behavior-recording.${extension}`, {
+          type: mediaType,
+        });
+        void (async () => {
+          try {
+            const result = await api.transcribe(file, recordingLanguage);
+            if (!mountedRef.current) return;
+            if (!result.text.trim()) {
+              throw new Error("No speech was detected. Try speaking clearly and record again.");
+            }
+            setTranscript(result.text);
+            setStatus("extracting");
+            const extracted = await api.extractBehaviorDraft(
+              result.text,
+              recordingLanguage,
+            );
+            if (!mountedRef.current) return;
+            setDraft(extracted);
+            onApplyDraft(extracted);
+            setStatus("review");
+          } catch (reason) {
+            if (mountedRef.current) {
+              setError(voiceFillErrorMessage(reason));
+              setStatus("idle");
+            }
+          }
+        })();
+      };
+      recorder.start();
+      setStatus("recording");
+      autoStopTimerRef.current = window.setTimeout(stopRecording, 30_000);
+      elapsedTimerRef.current = window.setInterval(() => {
+        setElapsedSeconds(Math.min(30, Math.floor((Date.now() - startedAt) / 1000)));
+      }, 250);
+    } catch (reason) {
+      recorderRef.current = null;
+      releaseStream();
+      if (mountedRef.current) {
+        setError(voiceFillErrorMessage(reason));
+        setStatus("idle");
+      }
+    }
+  };
+
+  const cancelRecording = () => {
+    cancelledRef.current = true;
+    clearRecordingTimers();
+    chunksRef.current = [];
+    const recorder = recorderRef.current;
+    if (recorder?.state === "recording") {
+      recorder.stop();
+    } else {
+      releaseStream();
+      setStatus("idle");
+    }
+  };
+
+  const busy = status === "transcribing" || status === "extracting";
+  const missingLabels =
+    draft?.missing_fields.map((field) => behaviorVoiceFieldLabels[field] ?? field) ?? [];
+  const draftRows = draft
+    ? [
+        ["observation_days", "Observation window", draft.observation_days, "days"],
+        ["average_shift_hours", "Average shift", draft.average_shift_hours, "hours/day"],
+        ["night_shift_pct", "Night shifts", draft.night_shift_pct, "%"],
+        ["rainy_shift_pct", "Rainy shifts", draft.rainy_shift_pct, "%"],
+        [
+          "high_risk_area_shift_pct",
+          "High-risk area shifts",
+          draft.high_risk_area_shift_pct,
+          "%",
+        ],
+        ["monthly_bandh_exposure", "Bandh exposure", draft.monthly_bandh_exposure, "days/month"],
+      ]
+    : [];
+
+  return (
+    <section className="voice-fill" aria-labelledby="voice-fill-heading" aria-busy={busy}>
+      <div className="voice-fill__heading">
+        <div>
+          <p className="eyebrow">OPTIONAL / VOICE INPUT</p>
+          <h3 id="voice-fill-heading">Fill from a short recording</h3>
+        </div>
+        <Mic size={19} aria-hidden="true" />
+      </div>
+      <p className="voice-fill__disclosure">
+        Audio is sent to Sarvam for transcription; regional-language transcripts are sent to
+        Sarvam Translate. Assura does not save either; provider processing policies may apply.
+      </p>
+      <div className="voice-fill__controls">
+        <label className="field">
+          <span>Input language</span>
+          <select
+            value={languageCode}
+            onChange={(event) => setLanguageCode(event.target.value)}
+            disabled={status === "recording" || busy || languages.length === 0}
+          >
+            {languages.map((language) => (
+              <option key={language.code} value={language.code}>
+                {language.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {status === "recording" ? (
+          <div className="voice-fill__actions">
+            <Button variant="red" type="button" onClick={stopRecording}>
+              <Square size={15} aria-hidden="true" /> Stop and prepare draft
+            </Button>
+            <Button variant="quiet" type="button" onClick={cancelRecording}>
+              Cancel recording
+            </Button>
+          </div>
+        ) : (
+          <Button
+            variant="ink"
+            type="button"
+            onClick={startRecording}
+            disabled={languages.length === 0 || busy}
+          >
+            <Mic size={16} aria-hidden="true" />
+            {status === "review" ? "Record again" : "Start voice fill"}
+          </Button>
+        )}
+      </div>
+      <p className="voice-fill__status" aria-live="polite">
+        {status === "recording" && `Listening · ${elapsedSeconds}s / 30s. Stops automatically.`}
+        {status === "transcribing" && "Sending audio for transcription…"}
+        {status === "extracting" && "Preparing a draft with local Ollama…"}
+        {status === "review" &&
+          (missingLabels.length
+            ? `Draft added to the form. No value extracted for ${missingLabels.join(", ")}; existing entries were left unchanged.`
+            : "Draft added to the form. Review the values before saving.")}
+        {status === "idle" && languages.length > 0 && "Recording stops after 30 seconds."}
+        {status === "idle" && languages.length === 0 && !error && "Loading language options…"}
+      </p>
+      {error && (
+        <p className="voice-fill__error" role="alert">
+          {error}
+        </p>
+      )}
+      {transcript && (
+        <div className="voice-fill__transcript">
+          <h4>Transcript to review</h4>
+          <p>{transcript}</p>
+        </div>
+      )}
+      {draft && (
+        <div className="voice-fill__draft">
+          <h4>Extracted draft</h4>
+          <dl>
+            {draftRows.map(([key, label, value, unit]) => (
+              <div key={key}>
+                <dt>{label}</dt>
+                <dd>{value === null ? "Not extracted" : `${value} ${unit}`}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>Review and edit the form above. Nothing is saved until you choose Save profile.</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Recommendations({
   behavior,
   behaviorIsDemo,
   run,
   onBehaviorChange,
+  onApplyBehaviorDraft,
   onSaveBehavior,
   onRecommend,
   profileSaving,
@@ -881,6 +1531,7 @@ function Recommendations({
   behaviorIsDemo: boolean;
   run: RecommendationRun | null;
   onBehaviorChange: (field: keyof BehaviorProfile, value: string) => void;
+  onApplyBehaviorDraft: (draft: BehaviorVoiceDraft) => void;
   onSaveBehavior: (event: FormEvent<HTMLFormElement>) => void;
   onRecommend: () => void;
   profileSaving: boolean;
@@ -896,6 +1547,7 @@ function Recommendations({
           <div className="profile-sheet__header"><span className="mono">INPUT CARD / 01</span><h2 className="serif-heading">Your working pattern</h2><p>Use a rider-reported or consented profile. Assura does not infer or silently replace these details.</p></div>
           {behaviorIsDemo && <div className="sample-label"><span /> DEMO PROFILE · EDIT AND SAVE TO API</div>}
           {behavior.data_notice && <p className="profile-data-notice"><Info size={14} aria-hidden="true" />{behavior.data_notice}</p>}
+          <BehaviorVoiceFill onApplyDraft={onApplyBehaviorDraft} />
           <div className="profile-fields">
             <label className="field"><span>Observation window <small>DAYS</small></span><input type="number" min="0" max="3650" value={behavior.observation_days} onChange={(event) => onBehaviorChange("observation_days", event.target.value)} required /></label>
             <label className="field"><span>Average shift <small>HOURS / DAY</small></span><input type="number" min="0" max="24" step="0.25" value={behavior.average_shift_hours} onChange={(event) => onBehaviorChange("average_shift_hours", event.target.value)} required /></label>

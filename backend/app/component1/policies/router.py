@@ -6,13 +6,17 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
+from starlette.concurrency import run_in_threadpool
 
+from app.component1.policies.behavior_voice import BehaviorVoiceDraftService
 from app.component1.policies.dependencies import get_intake_service
 from app.component1.policies.intake import PolicyIntakeService
 from app.component1.policies.queries import PolicyQueryService
 from app.component1.policies.schemas import (
     BehaviorOut,
     BehaviorUpsertIn,
+    BehaviorVoiceDraftIn,
+    BehaviorVoiceDraftOut,
     DocumentRetryOut,
     DocumentStatusOut,
     DocumentUploadOut,
@@ -26,9 +30,13 @@ from app.shared.deps import (
     DbSession,
     RiderHeader,
     ensure_rider_scope,
+    get_local_llm_client,
     get_optional_rider_header,
     get_settings_dep,
+    get_text_translation_provider,
 )
+from app.shared.providers.structured_llm import StructuredLLMClient
+from app.shared.providers.translation import TextTranslationProvider
 
 router = APIRouter(tags=["policies"])
 
@@ -140,6 +148,32 @@ def list_rider_policies(
 )
 def get_policy(policy_id: UUID, rider: RiderHeader, session: DbSession) -> PolicyDetailOut:
     return PolicyQueryService(session).get_policy_detail(policy_id=policy_id, rider_id=rider)
+
+
+def get_behavior_voice_draft_service(
+    translator: Annotated[TextTranslationProvider, Depends(get_text_translation_provider)],
+    llm_client: Annotated[StructuredLLMClient, Depends(get_local_llm_client)],
+) -> BehaviorVoiceDraftService:
+    return BehaviorVoiceDraftService(translator=translator, llm_client=llm_client)
+
+
+@router.post(
+    "/riders/{rider_id}/behavior-drafts",
+    response_model=BehaviorVoiceDraftOut,
+    summary="Extract a reviewable behavior profile draft from a voice transcript",
+)
+async def create_behavior_voice_draft(
+    rider_id: UUID,
+    payload: BehaviorVoiceDraftIn,
+    rider: RiderHeader,
+    service: Annotated[BehaviorVoiceDraftService, Depends(get_behavior_voice_draft_service)],
+) -> BehaviorVoiceDraftOut:
+    ensure_rider_scope(rider_id, rider)
+    return await run_in_threadpool(
+        service.create_draft,
+        payload.transcript,
+        language_code=payload.language_code,
+    )
 
 
 @router.patch(

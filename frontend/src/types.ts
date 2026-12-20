@@ -16,6 +16,39 @@ export type CategoryKey =
   | "required_documents"
   | "definitions";
 
+export interface VoiceLanguage {
+  code: string;
+  label: string;
+  speech_input: boolean;
+  translation: boolean;
+  speech_output: boolean;
+}
+
+export interface VoiceLanguageCatalog {
+  languages: VoiceLanguage[];
+}
+
+export interface TranslationOut {
+  translated_text: string;
+  source_language_code: string;
+  target_language_code: string;
+}
+
+export interface BehaviorVoiceDraftRequest {
+  transcript: string;
+  language_code: string;
+}
+
+export interface BehaviorVoiceDraft {
+  observation_days: number | null;
+  average_shift_hours: number | null;
+  night_shift_pct: number | null;
+  rainy_shift_pct: number | null;
+  high_risk_area_shift_pct: number | null;
+  monthly_bandh_exposure: number | null;
+  missing_fields: string[];
+}
+
 export interface PolicyListItem {
   policy_id: string;
   policy_number: string;

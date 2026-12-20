@@ -11,10 +11,23 @@ from sqlalchemy.orm import Session
 
 from app.shared.core.config import Settings
 from app.shared.core.errors import BadRequestError, ForbiddenError, ValidationAppError
+from app.shared.providers.sarvam_translation import SarvamTextTranslationProvider
+from app.shared.providers.structured_llm import StructuredLLMClient
+from app.shared.providers.translation import TextTranslationProvider
 
 
 def get_settings_dep(request: Request) -> Settings:
     return request.app.state.settings
+
+
+def get_local_llm_client(request: Request) -> StructuredLLMClient:
+    return request.app.state.local_llm_client
+
+
+def get_text_translation_provider(
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> TextTranslationProvider:
+    return SarvamTextTranslationProvider(settings)
 
 
 def get_db(request: Request) -> Iterator[Session]:

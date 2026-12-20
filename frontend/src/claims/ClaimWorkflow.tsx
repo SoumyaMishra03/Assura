@@ -7,9 +7,17 @@ import {
   LoaderCircle,
   Mic,
   RefreshCw,
+  Square,
   Upload,
 } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { api, ApiError } from "../api";
 import type {
   AssessmentStatus,
@@ -250,6 +258,10 @@ export function ClaimWorkflow({ view, active: isActive, onNavigate, onError, onT
   const [descriptionError, setDescriptionError] = useState("");
   const [language, setLanguage] = useState("en-IN");
   const [voiceFile, setVoiceFile] = useState<File | null>(null);
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [microphonePending, setMicrophonePending] = useState(false);
+  const [voiceElapsedSeconds, setVoiceElapsedSeconds] = useState(0);
+  const [voiceDurationSeconds, setVoiceDurationSeconds] = useState(0);
   const [transcriptPreview, setTranscriptPreview] = useState("");
   const [intakeBusy, setIntakeBusy] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -272,8 +284,181 @@ export function ClaimWorkflow({ view, active: isActive, onNavigate, onError, onT
   const textIntent = useRef<IntentKey | null>(null);
   const voiceIntent = useRef<IntentKey | null>(null);
   const descriptionInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const discardRecordingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const microphonePendingRef = useRef(false);
+  const recordingRequestRef = useRef(0);
+  const recordingStartedAtRef = useRef(0);
+  const autoStopTimerRef = useRef<number | null>(null);
+  const elapsedTimerRef = useRef<number | null>(null);
   const claimId = claim?.claim_id ?? intakeResult?.claim_id ?? null;
   const profile = claim?.profile ?? intakeResult?.profile ?? null;
+
+  const clearVoiceTimers = useCallback(() => {
+    if (autoStopTimerRef.current !== null) {
+      window.clearTimeout(autoStopTimerRef.current);
+      autoStopTimerRef.current = null;
+    }
+    if (elapsedTimerRef.current !== null) {
+      window.clearInterval(elapsedTimerRef.current);
+      elapsedTimerRef.current = null;
+    }
+  }, []);
+
+  const releaseMicrophone = useCallback(() => {
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+  }, []);
+
+  const stopVoiceRecording = useCallback(() => {
+    clearVoiceTimers();
+    const recorder = mediaRecorderRef.current;
+    if (recorder?.state === "recording") recorder.stop();
+  }, [clearVoiceTimers]);
+
+  const discardVoiceRecording = useCallback(() => {
+    recordingRequestRef.current += 1;
+    discardRecordingRef.current = true;
+    clearVoiceTimers();
+    voiceChunksRef.current = [];
+    const recorder = mediaRecorderRef.current;
+    if (recorder?.state === "recording") {
+      recorder.stop();
+    } else {
+      mediaRecorderRef.current = null;
+      releaseMicrophone();
+    }
+    if (mountedRef.current) {
+      setVoiceRecording(false);
+      setVoiceFile(null);
+      setMicrophonePending(false);
+    }
+    microphonePendingRef.current = false;
+  }, [clearVoiceTimers, releaseMicrophone]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      discardVoiceRecording();
+    };
+  }, [discardVoiceRecording]);
+
+  useEffect(() => {
+    if (!isActive || view !== "claim") discardVoiceRecording();
+  }, [discardVoiceRecording, isActive, view]);
+
+  const startVoiceRecording = async () => {
+    if (microphonePendingRef.current) return;
+    onError("");
+    setVoiceFile(null);
+    setTranscriptPreview("");
+    setVoiceElapsedSeconds(0);
+    setVoiceDurationSeconds(0);
+    discardRecordingRef.current = false;
+    voiceChunksRef.current = [];
+    voiceIntent.current = null;
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      onError("Microphone recording is not available in this browser. Use text intake instead.");
+      return;
+    }
+
+    microphonePendingRef.current = true;
+    setMicrophonePending(true);
+    const requestId = ++recordingRequestRef.current;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (
+        !mountedRef.current ||
+        requestId !== recordingRequestRef.current ||
+        discardRecordingRef.current
+      ) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
+      const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(
+        (candidate) =>
+          typeof MediaRecorder.isTypeSupported === "function" &&
+          MediaRecorder.isTypeSupported(candidate),
+      );
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      recordingStartedAtRef.current = Date.now();
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) voiceChunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        discardRecordingRef.current = true;
+        clearVoiceTimers();
+        releaseMicrophone();
+        if (mountedRef.current) {
+          setVoiceRecording(false);
+          onError("The microphone recording stopped unexpectedly. Try again or use text intake.");
+        }
+        if (recorder.state === "recording") recorder.stop();
+      };
+      recorder.onstop = () => {
+        releaseMicrophone();
+        mediaRecorderRef.current = null;
+        if (discardRecordingRef.current || !mountedRef.current) {
+          voiceChunksRef.current = [];
+          return;
+        }
+        const elapsed = Math.min(
+          30,
+          Math.max(1, Math.ceil((Date.now() - recordingStartedAtRef.current) / 1000)),
+        );
+        setVoiceRecording(false);
+        setVoiceElapsedSeconds(elapsed);
+        setVoiceDurationSeconds(elapsed);
+        const recordedType = recorder.mimeType || "audio/webm";
+        const mediaType = recordedType.split(";")[0] || "audio/webm";
+        const audio = new Blob(voiceChunksRef.current, { type: mediaType });
+        voiceChunksRef.current = [];
+        if (!audio.size) {
+          onError("No audio was captured. Check microphone access and record again.");
+          return;
+        }
+        const extension =
+          mediaType === "audio/mp4" ? "m4a" : mediaType === "audio/ogg" ? "ogg" : "webm";
+        const file = new File([audio], `claim-voice.${extension}`, { type: mediaType });
+        setVoiceFile(file);
+        onToast(`Voice recording ready (${elapsed} seconds). Choose how to continue.`);
+      };
+      recorder.start();
+      setVoiceRecording(true);
+      autoStopTimerRef.current = window.setTimeout(stopVoiceRecording, 30_000);
+      elapsedTimerRef.current = window.setInterval(() => {
+        setVoiceElapsedSeconds(
+          Math.min(30, Math.floor((Date.now() - recordingStartedAtRef.current) / 1000)),
+        );
+      }, 250);
+    } catch (error) {
+      releaseMicrophone();
+      if (requestId !== recordingRequestRef.current) return;
+      setVoiceRecording(false);
+      const name = error instanceof DOMException ? error.name : "";
+      onError(
+        name === "NotAllowedError" || name === "SecurityError"
+          ? "Microphone access was denied. Allow access in your browser settings or use text intake."
+          : name === "NotFoundError"
+            ? "No microphone was found. Connect one or use text intake."
+            : "Could not start microphone recording. Check your microphone and try again.",
+      );
+    } finally {
+      if (requestId === recordingRequestRef.current) {
+        microphonePendingRef.current = false;
+        if (mountedRef.current) setMicrophonePending(false);
+      }
+    }
+  };
 
   const refreshClaim = async (id: string, syncProfileDraft = true) => {
     const current = await api.claim(id);
@@ -283,11 +468,11 @@ export function ClaimWorkflow({ view, active: isActive, onNavigate, onError, onT
   };
 
   const resetWorkflow = () => {
+    discardVoiceRecording();
     setClaim(null);
     setIntakeResult(null);
     setDescription("");
     setDescriptionError("");
-    setVoiceFile(null);
     setTranscriptPreview("");
     setProfileDraft(null);
     setChecklist(null);
@@ -359,7 +544,7 @@ export function ClaimWorkflow({ view, active: isActive, onNavigate, onError, onT
 
   const submitVoiceIntake = async () => {
     if (!voiceFile) {
-      onError("Choose an audio file before starting voice intake.");
+      onError("Record a voice note before starting voice intake.");
       return;
     }
     const signature = `${voiceFile.name}|${voiceFile.size}|${voiceFile.lastModified}|${language}`;
@@ -379,7 +564,7 @@ export function ClaimWorkflow({ view, active: isActive, onNavigate, onError, onT
 
   const transcribeOnly = async () => {
     if (!voiceFile) {
-      onError("Choose an audio file before transcribing.");
+      onError("Record a voice note before transcribing.");
       return;
     }
     setTranscriptionBusy(true);
@@ -716,6 +901,7 @@ export function ClaimWorkflow({ view, active: isActive, onNavigate, onError, onT
                   >
                     <option value="en-IN">English (India)</option>
                     <option value="hi-IN">Hindi</option>
+                    <option value="bn-IN">Bengali</option>
                     <option value="kn-IN">Kannada</option>
                     <option value="ta-IN">Tamil</option>
                     <option value="te-IN">Telugu</option>
@@ -744,8 +930,8 @@ export function ClaimWorkflow({ view, active: isActive, onNavigate, onError, onT
               <p className="eyebrow">VOICE / DIRECT CLAIM INTAKE</p>
               <h2>Or report by voice.</h2>
               <p>
-                Direct voice intake sends the selected audio to the claim endpoint for transcription
-                and profile extraction. Raw audio is not stored by the backend.
+                Record a voice note with your microphone, or use the text form above. Assura sends
+                the recording to Sarvam for transcription; raw audio is not stored by the backend.
               </p>
               <div className="claim-voice-controls">
                 <Field label="Voice note language">
@@ -756,25 +942,77 @@ export function ClaimWorkflow({ view, active: isActive, onNavigate, onError, onT
                   >
                     <option value="en-IN">English (India)</option>
                     <option value="hi-IN">Hindi</option>
+                    <option value="bn-IN">Bengali</option>
                     <option value="kn-IN">Kannada</option>
                     <option value="ta-IN">Tamil</option>
                     <option value="te-IN">Telugu</option>
                   </select>
                 </Field>
-                <label className="claim-file-picker">
-                  <span>Audio file</span>
-                  <input
-                    accept="audio/*,.wav,.mp3,.m4a,.webm"
-                    aria-label="Choose an audio file for claim intake"
-                    onChange={(event) => setVoiceFile(event.target.files?.[0] ?? null)}
-                    type="file"
-                  />
-                </label>
-                <ActionButton onClick={submitVoiceIntake} variant="red" disabled={voiceBusy}>
+                <div className="claim-mic-control" aria-busy={voiceRecording}>
+                  <p className="claim-mic-status" aria-live="off">
+                    {microphonePending
+                      ? "Waiting for microphone permission."
+                      : voiceRecording
+                      ? `Recording · ${voiceElapsedSeconds}s / 30s. Stops automatically.`
+                      : voiceFile
+                        ? `Voice recording ready (${voiceDurationSeconds} seconds).`
+                        : "Record up to 30 seconds. You can review a transcript before using text intake."}
+                  </p>
+                  <span className="visually-hidden" role="status" aria-live="polite">
+                    {microphonePending
+                      ? "Waiting for microphone permission. Cancel to return to text intake."
+                      : voiceRecording
+                      ? "Recording started. It stops automatically after 30 seconds."
+                      : voiceFile
+                        ? "Voice recording ready to submit or transcribe."
+                        : "Microphone recording is not active."}
+                  </span>
+                  {microphonePending ? (
+                    <div className="claim-mic-actions">
+                      <ActionButton onClick={discardVoiceRecording} variant="quiet">
+                        Cancel
+                      </ActionButton>
+                    </div>
+                  ) : voiceRecording ? (
+                    <div className="claim-mic-actions">
+                      <ActionButton onClick={stopVoiceRecording} variant="red">
+                        <Square size={15} aria-hidden="true" /> Stop recording
+                      </ActionButton>
+                      <ActionButton onClick={discardVoiceRecording} variant="quiet">
+                        Cancel
+                      </ActionButton>
+                    </div>
+                  ) : (
+                    <div className="claim-mic-actions">
+                      <ActionButton
+                        onClick={startVoiceRecording}
+                        variant={voiceFile ? "outline" : "ink"}
+                        disabled={voiceBusy || transcriptionBusy || microphonePending}
+                      >
+                        <Mic size={16} aria-hidden="true" />
+                        {voiceFile ? "Record again" : "Start voice recording"}
+                      </ActionButton>
+                      {voiceFile && (
+                        <ActionButton onClick={discardVoiceRecording} variant="quiet">
+                          Discard recording
+                        </ActionButton>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <ActionButton
+                  onClick={submitVoiceIntake}
+                  variant="red"
+                  disabled={voiceBusy || transcriptionBusy || voiceRecording || microphonePending || !voiceFile}
+                >
                   {voiceBusy ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
                   {voiceBusy ? "Creating claim..." : "Create claim from voice"}
                 </ActionButton>
-                <ActionButton onClick={transcribeOnly} variant="outline" disabled={transcriptionBusy}>
+                <ActionButton
+                  onClick={transcribeOnly}
+                  variant="outline"
+                  disabled={transcriptionBusy || voiceBusy || voiceRecording || microphonePending || !voiceFile}
+                >
                   {transcriptionBusy ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <FileText size={16} aria-hidden="true" />}
                   {transcriptionBusy ? "Transcribing..." : "Transcribe only"}
                 </ActionButton>

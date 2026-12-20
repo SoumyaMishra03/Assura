@@ -461,6 +461,8 @@ def test_sarvam_transcription_parses_and_sends_auth_header(settings):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["api-subscription-key"] == "test-key-not-a-secret"
         assert request.url.path == "/speech-to-text"
+        assert request.content.count(b'name="mode"') == 1
+        assert b"transcribe" in request.content
         return httpx.Response(
             200,
             json={"transcript": "  hello  ", "language_code": "hi-IN", "confidence": 0.8},
@@ -564,7 +566,8 @@ def test_sarvam_transcription_confidence_out_of_range_becomes_none(settings):
     assert result.text == "hello"
     assert result.language_code == "hi-IN"
     assert result.confidence is None
-    assert b"saarika:v2" in captured["body"]
+    assert b"saaras:v4" in captured["body"]
+    assert b"transcribe" in captured["body"]
     assert b"hi-IN" in captured["body"]
     assert b"clip.wav" in captured["body"]
 
@@ -635,6 +638,29 @@ def test_sarvam_maps_http_status_errors(settings, status, expected_code, retryab
     assert exc_info.value.retryable is retryable
     if status >= 400 and status < 500 and status != 429:
         assert exc_info.value.status_code == 502
+
+
+def test_sarvam_transcription_logs_rejection_status_without_response_body(settings, caplog):
+    secret_detail = "provider response must not be logged"
+    provider = _sarvam(
+        settings,
+        lambda request: httpx.Response(400, text=secret_detail),
+    )
+
+    with (
+        caplog.at_level("WARNING", logger="app.shared.providers.sarvam"),
+        pytest.raises(ProviderError) as exc_info,
+    ):
+        provider.transcribe(b"audio", "hi-IN")
+
+    assert exc_info.value.code == "provider_request_rejected"
+    rejection = next(
+        record
+        for record in caplog.records
+        if record.getMessage() == "sarvam_transcription_request_rejected"
+    )
+    assert rejection.status_code == 400
+    assert secret_detail not in caplog.text
 
 
 def test_sarvam_transport_errors_and_synthesis_timeout(settings):
