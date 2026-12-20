@@ -31,7 +31,7 @@ In `backend/.env`, allow the local Vite origins. The committed backend example
 already includes these values:
 
 ```dotenv
-ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
+ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173","http://localhost:5174","http://127.0.0.1:5174"]
 ```
 
 Restart the backend after changing CORS settings. CORS is restricted to the
@@ -75,8 +75,10 @@ Direct voice intake sends audio to the claim endpoint for transcription and
 profile extraction. A separate **Transcribe only** action uses the shared
 voice-transcription route; its transcript is displayed in the browser and is
 not saved as a claim. Voice intake requires a Sarvam key. Text intake and
-readiness assessment require an OpenRouter key. Consent, provider, quota,
-network, and validation errors are shown without claiming the write succeeded.
+readiness assessment use Ollama locally. Optional Groq then OpenAI fallback
+must be explicitly enabled on the backend and used only with synthetic demo
+data; OpenAI may incur charges. Consent, provider, quota, network, and
+validation errors are shown without claiming the write succeeded.
 
 Readiness is an AI-assisted preparation report, not coverage adjudication,
 legal advice, or a guarantee. Policy fit scores are relative fit indices, not

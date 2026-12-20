@@ -322,7 +322,7 @@ class PolicySummary(Base):
     important_coverage: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
     important_exclusions: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
     important_conditions: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
-    model_provider: Mapped[str] = mapped_column(String, nullable=False, default="openrouter")
+    model_provider: Mapped[str] = mapped_column(String, nullable=False, default="unknown")
     model_name: Mapped[str | None] = mapped_column(String)
     generated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

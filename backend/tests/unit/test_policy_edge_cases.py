@@ -17,7 +17,7 @@ from app.component1.policies.repository import PolicyRepository
 from app.shared.core.errors import StorageError
 from app.shared.factory import create_app
 from app.shared.jobs.base import PermanentJobError
-from app.shared.providers.fakes import FakeOpenRouterClient, FakeVoiceProvider
+from app.shared.providers.fakes import FakeStructuredLLMClient, FakeVoiceProvider
 from fastapi.testclient import TestClient
 
 from tests.conftest import (
@@ -61,9 +61,9 @@ def _build_app(
     storage,
     extractor,
     *,
-    openrouter=None,
+    llm_client=None,
 ):
-    openrouter = openrouter or FakeOpenRouterClient(
+    llm_client = llm_client or FakeStructuredLLMClient(
         responses={
             "policy_page_classification": classification_for_pages(),
             "policy_summary": default_summary_response(),
@@ -74,7 +74,7 @@ def _build_app(
         session_factory=session_factory,
         storage=storage,
         extractor=extractor,
-        openrouter=openrouter,
+        llm_client=llm_client,
         voice_provider=FakeVoiceProvider(),
         inline_jobs=True,
         run_worker=False,
@@ -244,7 +244,7 @@ def test_unidentified_document_creates_pending_policy_and_can_be_corrected(
             pages=[ExtractedPage(page_number=1, text=page_text, method="native_pdf")],
         )
     )
-    fake = FakeOpenRouterClient(
+    fake = FakeStructuredLLMClient(
         responses={
             "policy_page_classification": {
                 "clauses": [
@@ -258,7 +258,7 @@ def test_unidentified_document_creates_pending_policy_and_can_be_corrected(
             "policy_summary": default_summary_response(),
         }
     )
-    app = _build_app(settings, session_factory, memory_storage, extractor, openrouter=fake)
+    app = _build_app(settings, session_factory, memory_storage, extractor, llm_client=fake)
     headers = {"X-Rider-Id": str(RIDER_1)}
     with TestClient(app) as client:
         uploaded = _upload(client)
@@ -372,7 +372,7 @@ def test_low_confidence_page_is_skipped_during_classification(
             ],
         )
     )
-    fake = FakeOpenRouterClient(
+    fake = FakeStructuredLLMClient(
         responses={
             "policy_page_classification": {
                 "clauses": [
@@ -386,7 +386,7 @@ def test_low_confidence_page_is_skipped_during_classification(
             "policy_summary": default_summary_response(),
         }
     )
-    app = _build_app(settings, session_factory, memory_storage, extractor, openrouter=fake)
+    app = _build_app(settings, session_factory, memory_storage, extractor, llm_client=fake)
     headers = {"X-Rider-Id": str(RIDER_1)}
     with TestClient(app) as client:
         body = _upload(client).json()

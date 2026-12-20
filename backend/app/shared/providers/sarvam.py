@@ -140,7 +140,7 @@ class SarvamVoiceProvider:
             "text": text,
             "target_language_code": language,
             "speaker": voice or self._settings.sarvam_tts_speaker,
-            "model": "bulbul:v2",
+            "model": self._settings.sarvam_tts_model,
         }
         try:
             with httpx.Client(
@@ -156,6 +156,15 @@ class SarvamVoiceProvider:
         if response.status_code == 429 or response.status_code >= 500:
             raise ProviderError("Voice provider is temporarily unavailable.")
         if response.status_code >= 400:
+            logger.warning(
+                "sarvam_synthesis_request_rejected",
+                extra={
+                    "status_code": response.status_code,
+                    "model": self._settings.sarvam_tts_model,
+                    "language_code": language,
+                    "speaker": payload["speaker"],
+                },
+            )
             raise ProviderError(
                 "Voice provider rejected the request.",
                 code="provider_request_rejected",

@@ -41,10 +41,51 @@ from app.shared.db.session import build_engine, build_session_factory
 from app.shared.jobs.base import InlineJobQueue, JobQueue
 from app.shared.jobs.queue import SqlJobQueue
 from app.shared.jobs.worker import JobWorker
-from app.shared.providers.openrouter import HttpOpenRouterClient, OpenRouterClient
+from app.shared.providers.chat_completions import (
+    GROQ_BASE_URL,
+    OLLAMA_BASE_URL,
+    OPENAI_BASE_URL,
+    OpenAICompatibleChatProvider,
+)
+from app.shared.providers.fallback import FallbackStructuredLLMClient
 from app.shared.providers.sarvam import SarvamVoiceProvider, VoiceProvider
+from app.shared.providers.structured_llm import StructuredLLMClient
 from app.shared.storage.base import FileStorage, LocalFileStorage
 from app.shared.voice.router import router as voice_router
+
+
+def _build_llm_client(settings: Settings) -> StructuredLLMClient:
+    provider_options = {
+        "timeout_seconds": settings.llm_timeout_seconds,
+        "max_retries": settings.llm_max_retries,
+        "retry_max_delay_seconds": settings.llm_retry_max_delay_seconds,
+    }
+    return FallbackStructuredLLMClient(
+        [
+            OpenAICompatibleChatProvider(
+                provider="ollama",
+                base_url=settings.ollama_base_url or OLLAMA_BASE_URL,
+                model=settings.ollama_model,
+                api_key=None,
+                **provider_options,
+            ),
+            OpenAICompatibleChatProvider(
+                provider="groq",
+                base_url=GROQ_BASE_URL,
+                model=settings.groq_model,
+                api_key=settings.groq_api_key,
+                **provider_options,
+            ),
+            OpenAICompatibleChatProvider(
+                provider="openai",
+                base_url=OPENAI_BASE_URL,
+                model=settings.openai_model,
+                api_key=settings.openai_api_key,
+                **provider_options,
+            ),
+        ],
+        cloud_fallback_enabled=settings.llm_cloud_fallback_enabled,
+    )
 
 
 def create_app(
@@ -53,7 +94,7 @@ def create_app(
     session_factory: sessionmaker[Session] | None = None,
     storage: FileStorage | None = None,
     extractor: Any | None = None,
-    openrouter: OpenRouterClient | None = None,
+    llm_client: StructuredLLMClient | None = None,
     voice_provider: VoiceProvider | None = None,
     policy_context_reader_factory: PolicyContextReaderFactory | None = None,
     ocr_engine: Any | None = None,
@@ -77,7 +118,7 @@ def create_app(
         session_factory = build_session_factory(owned_engine)
 
     storage_impl: FileStorage = storage or LocalFileStorage(settings.storage_root)
-    openrouter_client: OpenRouterClient = openrouter or HttpOpenRouterClient(settings)
+    llm_impl = llm_client or _build_llm_client(settings)
     voice_impl: VoiceProvider = voice_provider or SarvamVoiceProvider(settings)
     extractor_impl = extractor or DocumentExtractor(
         settings,
@@ -85,12 +126,12 @@ def create_app(
         renderer=PdfiumRenderer(),
     )
     identity_impl = identity_extractor or RegexPolicyIdentityExtractor()
-    classifier_impl = classifier or ClauseClassifier(openrouter_client, settings)
-    summary_impl = summary_generator or SummaryGenerator(openrouter_client, settings)
+    classifier_impl = classifier or ClauseClassifier(llm_impl, settings)
+    summary_impl = summary_generator or SummaryGenerator(llm_impl, settings)
 
     claim_assessment_processor = ClaimAssessmentProcessor(
         session_factory=session_factory,
-        openrouter=openrouter_client,
+        llm_client=llm_impl,
         settings=settings,
         policy_reader_factory=(policy_context_reader_factory or DatabasePolicyContextReader),
     )
@@ -119,7 +160,7 @@ def create_app(
     )
     claims_service = ClaimsService(
         intake=ClaimIntakeService(
-            openrouter=openrouter_client,
+            llm_client=llm_impl,
             voice_provider=voice_impl,
             max_upload_bytes=settings.max_upload_bytes,
             min_voice_confidence=settings.sarvam_min_confidence,
@@ -185,7 +226,7 @@ def create_app(
     app.state.identity_extractor = identity_impl
     app.state.clause_classifier = classifier_impl
     app.state.summary_generator = summary_impl
-    app.state.openrouter = openrouter_client
+    app.state.llm_client = llm_impl
     app.state.voice_provider = voice_impl
     app.state.job_queue = queue
     app.state.policy_intake_service = intake_service

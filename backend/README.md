@@ -5,7 +5,7 @@ Component 1 handles policy document intake, page-provenance extraction (includin
 OCR fallback), policy understanding, and deterministic behaviour-aware
 recommendations; Component 2 handles incident intake, private evidence capture,
 policy matching, readiness reports, and local claim logging. Shared voice
-endpoints and injectable OpenRouter/Sarvam adapters are used across the modules.
+endpoints and injectable structured-LLM/Sarvam adapters are used across the modules.
 
 Out of scope: React screens, insurer claim submission, payment processing, and
 binding coverage or approval decisions.
@@ -19,8 +19,8 @@ binding coverage or approval decisions.
 
 - Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, PostgreSQL 16+
 - `pypdf` / `pypdfium2` / `pytesseract` / `python-docx` for extraction
-- Shared OpenRouter adapter for strict structured LLM calls (policy clauses,
-  claim intake/matching, and readiness synthesis)
+- Shared Ollama-first structured LLM chain for policy clauses, claim
+  intake/matching, and readiness synthesis; optional Groq/OpenAI fallback
 - Shared Sarvam adapter for speech-to-text and text-to-speech
 - Single durable SQL job queue with one background worker thread
 
@@ -41,7 +41,7 @@ backend/
       core/              config, errors, logging, middleware
       db/                SQLAlchemy base, models, sessions
       jobs/              job interfaces, durable queue, worker
-      providers/         OpenRouter, Sarvam, typed errors, fakes
+      providers/         structured LLM chain, Sarvam, typed errors, fakes
       storage/           local private file storage
       voice/             shared voice router
       deps.py            FastAPI dependencies and rider scope helpers
@@ -126,17 +126,39 @@ connection string.
 
 ### 4. Configure providers and browser access
 
-Set `ASSURA_OPENROUTER_API_KEY` in `backend/.env` to process policy documents,
-create text claim profiles, and generate readiness assessments. Set
-`ASSURA_SARVAM_API_KEY` to test speech transcription and synthesis. Health
-checks, the seeded policy register, and deterministic recommendations can be
-tested without those keys. Keep `ASSURA_JOBS_ENABLED=true` for document and
-claim assessment processing.
+Install and start Ollama, then set `ASSURA_OLLAMA_MODEL` in `backend/.env` to
+the exact model name installed locally. Policy processing, text claim intake,
+policy matching, and readiness synthesis try Ollama first and do not need a
+cloud API key.
+
+For a first-time Ollama setup, install Ollama, download a model that supports
+JSON mode, and copy its exact ID from `ollama list` into
+`ASSURA_OLLAMA_MODEL`. If Ollama is not already running as a background
+service, start it with `ollama serve`. The model ID is intentionally chosen by
+the operator rather than hard-coded in Assura.
+
+Cloud fallback is disabled by default. To try it, set
+`ASSURA_LLM_CLOUD_FALLBACK_ENABLED=true` and configure `ASSURA_GROQ_API_KEY`,
+`ASSURA_GROQ_MODEL`, `ASSURA_OPENAI_API_KEY`, and `ASSURA_OPENAI_MODEL`.
+Fallback order is Groq then OpenAI; OpenAI is paid and is reached only if
+Ollama and Groq fail. Enable cloud fallback only in local demo mode and only
+with synthetic data. The backend rejects cloud fallback outside
+`ASSURA_ENVIRONMENT=local`, but the flag cannot determine whether inputs are
+synthetic. Keep all provider keys in `backend/.env`, never in frontend config.
+New generated summaries and readiness reports store the actual provider and
+model. Existing demo/history records labeled `openrouter` are left unchanged.
+
+Set `ASSURA_SARVAM_API_KEY` to test speech transcription and synthesis. Voice
+defaults use Saaras `saarika:v2` for transcription and Bulbul `bulbul:v3` with
+the `shubh` speaker for synthesis; choose a speaker supported by the selected
+TTS model. Health checks, the seeded policy register, and deterministic
+recommendations can be tested without provider credentials. Keep
+`ASSURA_JOBS_ENABLED=true` for document and claim assessment processing.
 
 For the integrated local frontend, allow both Vite development origins:
 
 ```dotenv
-ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
+ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173","http://localhost:5174","http://127.0.0.1:5174"]
 ```
 
 The example backend environment already contains these CORS origins. Only
@@ -189,15 +211,15 @@ All settings use the `ASSURA_` prefix and are read from the environment or
 | Database | `ASSURA_DATABASE_URL` (`postgresql+psycopg://...`), `ASSURA_DATABASE_ECHO` |
 | Storage and limits | `ASSURA_STORAGE_ROOT`, `ASSURA_MAX_UPLOAD_BYTES`, `ASSURA_MAX_DOCUMENT_PAGES`, `ASSURA_MAX_PAGE_CHARS` |
 | OCR | `ASSURA_TESSERACT_CMD`, `ASSURA_OCR_MIN_CONFIDENCE`, `ASSURA_MIN_NATIVE_TEXT_CHARS`, `ASSURA_PDF_RENDER_DPI` |
-| OpenRouter | `ASSURA_OPENROUTER_API_KEY`, `ASSURA_OPENROUTER_BASE_URL`, `ASSURA_OPENROUTER_MODEL`, `ASSURA_OPENROUTER_TIMEOUT_SECONDS`, `ASSURA_OPENROUTER_MAX_RETRIES`, `ASSURA_OPENROUTER_APP_URL` |
-| Sarvam | `ASSURA_SARVAM_API_KEY`, `ASSURA_SARVAM_BASE_URL`, `ASSURA_SARVAM_TIMEOUT_SECONDS`, `ASSURA_SARVAM_MIN_CONFIDENCE`, `ASSURA_SARVAM_STT_MODEL`, `ASSURA_SARVAM_TTS_SPEAKER` |
+| Structured LLM | `ASSURA_OLLAMA_BASE_URL`, `ASSURA_OLLAMA_MODEL`, `ASSURA_LLM_CLOUD_FALLBACK_ENABLED`, `ASSURA_GROQ_API_KEY`, `ASSURA_GROQ_MODEL`, `ASSURA_OPENAI_API_KEY`, `ASSURA_OPENAI_MODEL`, `ASSURA_LLM_TIMEOUT_SECONDS`, `ASSURA_LLM_MAX_RETRIES`, `ASSURA_LLM_RETRY_MAX_DELAY_SECONDS` |
+| Sarvam | `ASSURA_SARVAM_API_KEY`, `ASSURA_SARVAM_BASE_URL`, `ASSURA_SARVAM_TIMEOUT_SECONDS`, `ASSURA_SARVAM_MIN_CONFIDENCE`, `ASSURA_SARVAM_STT_MODEL`, `ASSURA_SARVAM_TTS_MODEL`, `ASSURA_SARVAM_TTS_SPEAKER` |
 | Jobs | `ASSURA_JOBS_ENABLED`, `ASSURA_JOB_POLL_INTERVAL_SECONDS`, `ASSURA_JOB_MAX_ATTEMPTS`, `ASSURA_JOB_LEASE_SECONDS`, `ASSURA_JOB_RETRY_BACKOFF_SECONDS` |
 
 For local browser testing, set the allowed Vite origins in `backend/.env` and
 restart the API:
 
 ```dotenv
-ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
+ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173","http://localhost:5174","http://127.0.0.1:5174"]
 ```
 
 Only explicitly configured origins are accepted. The CORS middleware allows
@@ -207,9 +229,10 @@ list with a wildcard.
 
 ## Manual claim smoke test
 
-Run this after the API is ready and `ASSURA_OPENROUTER_API_KEY` is configured.
+Run this after the API is ready and Ollama is running with its configured model.
 The seeded demo rider below has consent granted. Use the same headers for every
 request, and keep the generated idempotency key when retrying this one intake.
+For cloud fallback tests, enable the local-only flag and use synthetic payloads.
 
 In a second PowerShell terminal:
 
@@ -402,8 +425,8 @@ A policy detail response has this shape (abridged):
     "important_coverage": ["..."],
     "important_exclusions": ["..."],
     "important_conditions": ["..."],
-    "model_provider": "openrouter",
-    "model_name": "openai/gpt-4o-mini",
+    "model_provider": "ollama",
+    "model_name": "your-installed-model",
     "generated_at": "2026-01-01T10:00:05Z",
     "disclaimer": "..."
   },
@@ -554,7 +577,7 @@ rider saves their own profile), `partner_platform` (consented platform data), or
 
 ### Clause classification and summaries
 
-- Each usable page is sent to the shared OpenRouter client with a strict
+- Each usable page is sent through the shared Ollama-first LLM client with a strict
   Pydantic response model for the nine categories. Returned `original_text` must
   be a verbatim (whitespace-normalised) substring of that page's text;
   unsupported/hallucinated clauses are dropped, duplicates removed, and clause
@@ -567,9 +590,10 @@ rider saves their own profile), `partner_platform` (consented platform data), or
   returns malformed output, a deterministic template summary is stored instead,
   so policy detail still loads. `model_provider` / `model_name` record origin.
 - Transient provider failures (`429`, `5xx`, timeouts) are retried a bounded
-  number of times (`ASSURA_OPENROUTER_MAX_RETRIES`). Missing API key yields a
-  non-retryable `llm_not_configured` error; malformed model output yields a typed
-  malformed-output error rather than storing unsupported claims.
+  number of times (`ASSURA_LLM_MAX_RETRIES`), then the router advances to the
+  next eligible provider. Cloud fallback is opt-in and local-only. Missing
+  local model configuration yields `llm_not_configured`; malformed output is
+  rejected rather than stored as unsupported claims.
 
 ### Recommendations
 
@@ -629,8 +653,8 @@ Quick steps:
 4. **Policies → Get seeded policy** works immediately with the seeded demo IDs.
 5. To exercise the full upload pipeline, open **Policies → Upload policy
    document**, select a PDF/DOCX/JPG/PNG in the `file` form-data row, and click
-   **Send**. Classification requires `ASSURA_OPENROUTER_API_KEY` in `.env`
-   (without it the document moves to `failed` with `llm_not_configured`).
+   **Send**. Classification requires Ollama to be running with the model set in
+   `.env` (without it the document moves to `failed` with `llm_not_configured`).
    The request test script saves `documentId` automatically; use **Get document
    status** to poll until `classified` (the background worker handles it when
    `ASSURA_JOBS_ENABLED=true`).
@@ -653,12 +677,12 @@ From `backend/`:
 
 ```powershell
 python -m pytest
-ruff check app tests alembic/env.py
-ruff format --check app tests alembic/env.py
+ruff check app tests alembic/env.py alembic/versions/0004_llm_provider_defaults.py
+ruff format --check app tests alembic/env.py alembic/versions/0004_llm_provider_defaults.py
 mypy app
 ```
 
-Unit/API tests use an in-memory SQLite database and injected fake OpenRouter,
+Unit/API tests use an in-memory SQLite database and injected fake structured-LLM,
 OCR, storage, voice, and policy-context adapters. They need **no live provider
 credentials** and no PostgreSQL server. Coverage includes policy processing,
 claim intake/corrections, voice failures, evidence validation/idempotency,

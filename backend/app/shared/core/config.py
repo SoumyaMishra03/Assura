@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -52,13 +52,17 @@ class Settings(BaseSettings):
     min_native_text_chars: int = Field(default=25, gt=0)
     pdf_render_dpi: int = Field(default=200, ge=72, le=600)
 
-    # OpenRouter
-    openrouter_api_key: SecretStr | None = None
-    openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    openrouter_model: str = "openai/gpt-4o-mini"
-    openrouter_timeout_seconds: float = Field(default=45.0, gt=0)
-    openrouter_max_retries: int = Field(default=2, ge=0, le=5)
-    openrouter_app_url: str | None = None
+    # Structured LLM providers
+    ollama_base_url: str = "http://localhost:11434/v1"
+    ollama_model: str | None = None
+    groq_api_key: SecretStr | None = None
+    groq_model: str | None = None
+    openai_api_key: SecretStr | None = None
+    openai_model: str | None = None
+    llm_cloud_fallback_enabled: bool = False
+    llm_timeout_seconds: float = Field(default=45.0, gt=0)
+    llm_max_retries: int = Field(default=1, ge=0, le=3)
+    llm_retry_max_delay_seconds: float = Field(default=2.0, gt=0, le=10)
 
     # Sarvam
     sarvam_api_key: SecretStr | None = None
@@ -66,7 +70,8 @@ class Settings(BaseSettings):
     sarvam_timeout_seconds: float = Field(default=45.0, gt=0)
     sarvam_min_confidence: float = Field(default=0.5, ge=0, le=1)
     sarvam_stt_model: str = "saarika:v2"
-    sarvam_tts_speaker: str = "meera"
+    sarvam_tts_model: str = "bulbul:v3"
+    sarvam_tts_speaker: str = "shubh"
 
     # Background jobs
     jobs_enabled: bool = True
@@ -89,6 +94,12 @@ class Settings(BaseSettings):
     def _normalise_prefix(cls, value: str) -> str:
         value = "/" + value.strip("/")
         return value if value != "/" else ""
+
+    @model_validator(mode="after")
+    def _validate_cloud_llm_mode(self) -> Settings:
+        if self.llm_cloud_fallback_enabled and self.environment != "local":
+            raise ValueError("Cloud LLM fallback is allowed only in local demo mode.")
+        return self
 
     @property
     def is_test(self) -> bool:

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from app.component1.policies.categories import CATEGORIES, CATEGORY_LABELS, PolicyCategory
 from app.shared.core.config import Settings
 from app.shared.core.errors import ProviderError
-from app.shared.providers.openrouter import OpenRouterClient
+from app.shared.providers.structured_llm import StructuredLLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ def _trim_list(values: Sequence[str], *, limit: int = 5, max_len: int = 300) -> 
 
 
 class ClauseClassifier:
-    def __init__(self, client: OpenRouterClient, settings: Settings) -> None:
+    def __init__(self, client: StructuredLLMClient, settings: Settings) -> None:
         self._client = client
         self._settings = settings
 
@@ -154,12 +154,13 @@ class ClauseClassifier:
             "page_number": page_number,
             "page_text": truncated,
         }
-        response = self._client.generate_structured(
+        result = self._client.generate_structured(
             task="policy_page_classification",
             instructions=_CLASSIFY_INSTRUCTIONS,
             payload=payload,
             response_model=PageClassificationModel,
         )
+        response = result.value
 
         normalized_page = _norm(page_text)
         drafts: list[ClauseDraft] = []
@@ -200,10 +201,9 @@ class ClauseClassifier:
 
 
 class SummaryGenerator:
-    def __init__(self, client: OpenRouterClient, settings: Settings) -> None:
+    def __init__(self, client: StructuredLLMClient, settings: Settings) -> None:
         self._client = client
         self._settings = settings
-        self._model_name = settings.openrouter_model
 
     def generate(
         self,
@@ -230,7 +230,7 @@ class SummaryGenerator:
             ],
         }
         try:
-            response = self._client.generate_structured(
+            result = self._client.generate_structured(
                 task="policy_summary",
                 instructions=_SUMMARY_INSTRUCTIONS,
                 payload=payload,
@@ -246,6 +246,7 @@ class SummaryGenerator:
                 missing_categories=missing_categories,
             )
 
+        response = result.value
         summary_text = " ".join(response.summary_text.split())[:4000]
         if not summary_text:
             return self._fallback(clauses=clauses, missing_categories=missing_categories)
@@ -254,8 +255,8 @@ class SummaryGenerator:
             important_coverage=_trim_list(response.important_coverage),
             important_exclusions=_trim_list(response.important_exclusions),
             important_conditions=_trim_list(response.important_conditions),
-            model_provider="openrouter",
-            model_name=self._model_name,
+            model_provider=result.provider,
+            model_name=result.model,
         )
 
     def _fallback(

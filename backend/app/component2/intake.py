@@ -25,8 +25,8 @@ from app.shared.core.errors import (
 from app.shared.core.time import utcnow
 from app.shared.db.models import VoiceSession, VoiceTurn
 from app.shared.files import clean_filename
-from app.shared.providers.openrouter import OpenRouterClient
 from app.shared.providers.sarvam import VoiceProvider
+from app.shared.providers.structured_llm import StructuredLLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -73,12 +73,12 @@ class ClaimIntakeService:
     def __init__(
         self,
         *,
-        openrouter: OpenRouterClient,
+        llm_client: StructuredLLMClient,
         voice_provider: VoiceProvider,
         max_upload_bytes: int,
         min_voice_confidence: float,
     ) -> None:
-        self._openrouter = openrouter
+        self._llm_client = llm_client
         self._voice_provider = voice_provider
         self._max_upload_bytes = max_upload_bytes
         self._min_voice_confidence = min_voice_confidence
@@ -432,7 +432,7 @@ class ClaimIntakeService:
         previous_profile: dict | None = None,
         corrections: dict | None = None,
     ) -> ClaimProfile:
-        return self._openrouter.generate_structured(
+        result = self._llm_client.generate_structured(
             CLAIM_INTAKE_TASK,
             (
                 "Extract only facts explicitly stated in the rider's incident description. "
@@ -457,3 +457,8 @@ class ClaimIntakeService:
             },
             ClaimProfile,
         )
+        logger.info(
+            "claim_intake_extraction_completed",
+            extra={"provider": result.provider, "model": result.model},
+        )
+        return result.value

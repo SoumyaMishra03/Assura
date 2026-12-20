@@ -22,7 +22,7 @@ from app.component2.policy_context import (
 )
 from app.shared.core.errors import ProviderError
 from app.shared.factory import create_app
-from app.shared.providers.fakes import FakeOpenRouterClient, FakeVoiceProvider
+from app.shared.providers.fakes import FakeStructuredLLMClient, FakeVoiceProvider
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
@@ -103,7 +103,7 @@ def claims_api(settings, session_factory, memory_storage: MemoryStorage):
             )
         return {"assessments": assessments}
 
-    openrouter = FakeOpenRouterClient(
+    llm_client = FakeStructuredLLMClient(
         responses={
             "claim_intake": INTAKE_PROFILE,
             "claim_policy_matching": _matching_response,
@@ -122,7 +122,7 @@ def claims_api(settings, session_factory, memory_storage: MemoryStorage):
         session_factory=session_factory,
         storage=memory_storage,
         extractor=StubExtractor(),
-        openrouter=openrouter,
+        llm_client=llm_client,
         voice_provider=voice,
         policy_context_reader_factory=lambda _session: FakePolicyContextReader(policies),
         inline_jobs=True,
@@ -140,7 +140,7 @@ def claims_api(settings, session_factory, memory_storage: MemoryStorage):
     with TestClient(app) as client:
         yield {
             "client": client,
-            "openrouter": openrouter,
+            "llm_client": llm_client,
             "voice": voice,
             "policies": policies,
             "session_factory": session_factory,
@@ -271,7 +271,7 @@ def test_text_intake_is_rider_scoped_and_idempotent(claims_api):
     assert duplicate.json()["claim_id"] == first["claim_id"]
     assert changed_body.status_code == 409
     assert changed_body.json()["error"]["code"] == "idempotency_key_reused"
-    assert [call[0] for call in api["openrouter"].calls].count("claim_intake") == 1
+    assert [call[0] for call in api["llm_client"].calls].count("claim_intake") == 1
 
     other_rider = api["client"].get(
         f"/api/v1/claims/{first['claim_id']}",
@@ -366,7 +366,7 @@ def test_low_confidence_voice_transcription_requires_retry(claims_api):
 
 def test_intake_provider_failure_does_not_create_claim(claims_api):
     api = claims_api
-    api["openrouter"].errors.append(ProviderError("provider failed"))
+    api["llm_client"].errors.append(ProviderError("provider failed"))
 
     response = api["client"].post(
         "/api/v1/claims/intake",
@@ -519,6 +519,8 @@ def test_assessment_is_source_cited_versioned_and_qualitative(claims_api):
             select(ClaimPolicyAssessment).where(ClaimPolicyAssessment.claim_id == UUID(claim_id))
         ).all()
         assert [report.version for report in reports] == [1, 2]
+        assert all(report.model_provider == "fake" for report in reports)
+        assert all(report.model_name == "fake-model" for report in reports)
         assert [assessment.version for assessment in assessments] == [1, 2]
         assert all(
             assessment.estimated_success_likelihood_pct is None for assessment in assessments
@@ -539,7 +541,7 @@ def test_assessment_without_policies_returns_no_match_not_probability(claims_api
     assert report["readiness_band"] == "no_matching_policy"
     assert report["assessments"] == []
     assert "not a coverage decision" in report["report_text"].lower()
-    assert not any(call[0] == "claim_policy_matching" for call in api["openrouter"].calls)
+    assert not any(call[0] == "claim_policy_matching" for call in api["llm_client"].calls)
 
 
 def test_assessment_marks_missing_policy_categories_as_unknown(claims_api):
@@ -581,7 +583,7 @@ def test_policy_reader_results_are_filtered_to_current_rider(claims_api):
 
     assert response.status_code == 200
     matching_payload = next(
-        payload for task, payload in api["openrouter"].calls if task == "claim_policy_matching"
+        payload for task, payload in api["llm_client"].calls if task == "claim_policy_matching"
     )
     assert [item["policy_id"] for item in matching_payload["policies"]] == [str(POLICY_ID)]
     assert "policy_number" not in matching_payload["policies"][0]
@@ -619,7 +621,7 @@ def test_assessment_provider_failure_is_recorded_safely(claims_api):
     api = claims_api
     _seed_policy(api)
     claim_id = _intake(api)["claim_id"]
-    api["openrouter"].errors.append(ProviderError("provider failed"))
+    api["llm_client"].errors.append(ProviderError("provider failed"))
 
     response = api["client"].post(
         f"/api/v1/claims/{claim_id}/assess",
@@ -659,7 +661,7 @@ def test_invalid_policy_citation_fails_closed_without_report(claims_api):
             ]
         }
 
-    api["openrouter"].responses["claim_policy_matching"] = _invalid_citation
+    api["llm_client"].responses["claim_policy_matching"] = _invalid_citation
     response = api["client"].post(
         f"/api/v1/claims/{claim_id}/assess",
         headers=HEADERS,
@@ -690,7 +692,7 @@ def test_malformed_readiness_synthesis_rolls_back_partial_assessment(claims_api)
     api = claims_api
     _seed_policy(api)
     claim_id = _intake(api)["claim_id"]
-    api["openrouter"].responses["claim_readiness_synthesis"] = {"summary": "wrong shape"}
+    api["llm_client"].responses["claim_readiness_synthesis"] = {"summary": "wrong shape"}
 
     response = api["client"].post(
         f"/api/v1/claims/{claim_id}/assess",
@@ -720,7 +722,7 @@ def test_malformed_readiness_synthesis_rolls_back_partial_assessment(claims_api)
 def test_readiness_synthesis_rejects_approval_promises(claims_api):
     api = claims_api
     claim_id = _intake(api)["claim_id"]
-    api["openrouter"].responses["claim_readiness_synthesis"] = {
+    api["llm_client"].responses["claim_readiness_synthesis"] = {
         "report_text": "Your claim will be approved."
     }
 

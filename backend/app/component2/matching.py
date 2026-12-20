@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -16,8 +17,9 @@ from app.component2.policy_context import PolicyClauseContext, PolicyContext
 from app.component2.schemas import EvidenceType, StrictModel
 from app.shared.core.errors import ProviderMalformedOutputError
 from app.shared.core.time import utcnow
-from app.shared.providers.openrouter import OpenRouterClient
+from app.shared.providers.structured_llm import StructuredLLMClient
 
+logger = logging.getLogger(__name__)
 MATCH_TASK = "claim_policy_matching"
 
 
@@ -45,13 +47,13 @@ def match_and_persist_policies(
     *,
     claim: Claim,
     policies: list[PolicyContext],
-    openrouter: OpenRouterClient,
+    llm_client: StructuredLLMClient,
     version: int,
 ) -> list[ClaimPolicyAssessment]:
     if not policies:
         return []
 
-    decisions = openrouter.generate_structured(
+    result = llm_client.generate_structured(
         MATCH_TASK,
         (
             "Compare the incident facts with only the supplied policy context. Do not "
@@ -77,6 +79,11 @@ def match_and_persist_policies(
         },
         PolicyMatchBatch,
     )
+    logger.info(
+        "claim_policy_match_generated",
+        extra={"provider": result.provider, "model": result.model},
+    )
+    decisions = result.value
     decisions_by_id = _validate_decisions(policies, decisions.assessments)
     for decision in decisions.assessments:
         validate_non_adjudicative_text(

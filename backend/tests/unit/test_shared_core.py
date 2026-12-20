@@ -20,12 +20,12 @@ from app.shared.core.errors import (
 )
 from app.shared.core.logging import JsonFormatter, configure_logging
 from app.shared.core.middleware import RequestContextMiddleware
-from app.shared.providers.fakes import FakeVoiceProvider
 from app.shared.deps import (
     ensure_rider_scope,
     get_optional_rider_header,
     get_rider_header,
 )
+from app.shared.providers.fakes import FakeVoiceProvider
 from app.shared.storage.base import LocalFileStorage
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -38,7 +38,6 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
     base = {
         "environment": "test",
         "storage_root": tmp_path / "storage",
-        "openrouter_api_key": None,
         "sarvam_api_key": None,
         "jobs_enabled": False,
     }
@@ -55,6 +54,9 @@ def test_settings_normalise_prefix_and_log_level(tmp_path):
     root_prefix = _settings(tmp_path, api_prefix="/", log_level="info")
     assert root_prefix.api_prefix == ""
     assert root_prefix.is_test is True
+    assert root_prefix.sarvam_stt_model == "saarika:v2"
+    assert root_prefix.sarvam_tts_model == "bulbul:v3"
+    assert root_prefix.sarvam_tts_speaker == "shubh"
 
 
 def test_settings_accept_documented_log_file_environment_aliases(
@@ -81,7 +83,7 @@ def test_settings_accept_documented_log_file_environment_aliases(
         {"sarvam_min_confidence": -0.01},
         {"min_native_text_chars": 0},
         {"pdf_render_dpi": 50},
-        {"openrouter_max_retries": 10},
+        {"llm_max_retries": 10},
         {"job_lease_seconds": 5},
         {"max_clauses_per_page": 0},
     ],
@@ -89,6 +91,22 @@ def test_settings_accept_documented_log_file_environment_aliases(
 def test_settings_reject_out_of_range_values(tmp_path, overrides):
     with pytest.raises(ValidationError):
         _settings(tmp_path, **overrides)
+
+
+def test_cloud_llm_fallback_is_restricted_to_local_demo_mode(tmp_path):
+    local_settings = _settings(
+        tmp_path,
+        environment="local",
+        llm_cloud_fallback_enabled=True,
+    )
+    assert local_settings.llm_cloud_fallback_enabled is True
+
+    with pytest.raises(ValidationError):
+        _settings(
+            tmp_path,
+            environment="test",
+            llm_cloud_fallback_enabled=True,
+        )
 
 
 def test_rider_header_dependencies_validate_uuids():
@@ -374,39 +392,38 @@ def test_cors_allows_configured_frontend_and_idempotency_header(
     session_factory,
     memory_storage,
     stub_extractor,
-    fake_openrouter,
+    fake_llm,
 ):
     from app.shared.factory import create_app
 
-    frontend_origin = "http://localhost:5173"
-    cors_settings = settings.model_copy(update={"cors_origins": [frontend_origin]})
+    frontend_origins = ["http://localhost:5173", "http://localhost:5174"]
+    cors_settings = settings.model_copy(update={"cors_origins": frontend_origins})
     cors_app = create_app(
         cors_settings,
         session_factory=session_factory,
         storage=memory_storage,
         extractor=stub_extractor,
-        openrouter=fake_openrouter,
+        llm_client=fake_llm,
         voice_provider=FakeVoiceProvider(),
         inline_jobs=True,
         run_worker=False,
     )
 
     with TestClient(cors_app) as cors_client:
-        preflight = cors_client.options(
-            "/api/v1/claims/intake",
-            headers={
-                "Origin": frontend_origin,
-                "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": (
-                    "content-type,idempotency-key,x-rider-id"
-                ),
-            },
-        )
-        assert preflight.status_code == 200
-        assert preflight.headers["access-control-allow-origin"] == frontend_origin
-        allowed_headers = preflight.headers["access-control-allow-headers"].lower()
-        assert "idempotency-key" in allowed_headers
-        assert "x-rider-id" in allowed_headers
+        for frontend_origin in frontend_origins:
+            preflight = cors_client.options(
+                "/api/v1/claims/intake",
+                headers={
+                    "Origin": frontend_origin,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": ("content-type,idempotency-key,x-rider-id"),
+                },
+            )
+            assert preflight.status_code == 200
+            assert preflight.headers["access-control-allow-origin"] == frontend_origin
+            allowed_headers = preflight.headers["access-control-allow-headers"].lower()
+            assert "idempotency-key" in allowed_headers
+            assert "x-rider-id" in allowed_headers
 
         blocked_origin = cors_client.options(
             "/api/v1/claims/intake",

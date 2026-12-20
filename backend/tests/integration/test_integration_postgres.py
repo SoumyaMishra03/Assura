@@ -24,7 +24,7 @@ from app.shared.core.config import Settings, get_settings
 from app.shared.core.errors import ExtractionError
 from app.shared.factory import create_app
 from app.shared.jobs.worker import JobWorker
-from app.shared.providers.fakes import FakeOpenRouterClient, FakeVoiceProvider
+from app.shared.providers.fakes import FakeStructuredLLMClient, FakeVoiceProvider
 from app.shared.storage.base import LocalFileStorage
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
@@ -126,7 +126,7 @@ def test_component1_and_shared_end_to_end_on_postgres(tmp_path: Path) -> None:
             )
         return {"assessments": assessments}
 
-    fake_openrouter = FakeOpenRouterClient(
+    fake_llm = FakeStructuredLLMClient(
         responses={
             "policy_page_classification": classification_for_pages(),
             "policy_summary": default_summary_response(),
@@ -159,7 +159,6 @@ def test_component1_and_shared_end_to_end_on_postgres(tmp_path: Path) -> None:
         environment="test",
         database_url=url,
         storage_root=storage_root,
-        openrouter_api_key=None,
         sarvam_api_key=None,
         jobs_enabled=False,
         min_native_text_chars=10,
@@ -169,7 +168,7 @@ def test_component1_and_shared_end_to_end_on_postgres(tmp_path: Path) -> None:
         session_factory=session_factory,
         storage=storage,
         extractor=extractor,
-        openrouter=fake_openrouter,
+        llm_client=fake_llm,
         voice_provider=fake_voice,
         inline_jobs=False,
         run_worker=False,
@@ -258,7 +257,7 @@ def test_component1_and_shared_end_to_end_on_postgres(tmp_path: Path) -> None:
         assert coverage_clause["source"]["document_name"] == "Main policy"
         assert coverage_clause["source"]["page_number"] == 1
         assert coverage_clause["source"]["extraction_method"] == "native_pdf"
-        assert detail["summary"]["model_provider"] == "openrouter"
+        assert detail["summary"]["model_provider"] == "fake"
         assert len(detail["documents"]) == 1
 
         # List + pagination metadata.

@@ -22,7 +22,7 @@ from app.component1.policies.models import (
 from app.shared.core.config import Settings
 from app.shared.db.base import Base
 from app.shared.db.models import Rider
-from app.shared.providers.fakes import FakeOpenRouterClient, FakeVoiceProvider
+from app.shared.providers.fakes import FakeStructuredLLMClient, FakeVoiceProvider
 from pydantic import BaseModel
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
@@ -343,10 +343,9 @@ def settings(tmp_path: Path) -> Settings:
         log_file_path=tmp_path / "logs" / "test.jsonl",
         storage_root=tmp_path / "storage",
         database_url="sqlite+pysqlite:///:memory:",
-        openrouter_api_key=None,
         sarvam_api_key=None,
         jobs_enabled=False,
-        openrouter_max_retries=0,
+        llm_max_retries=0,
         min_native_text_chars=10,
         ocr_min_confidence=0.5,
         max_upload_bytes=2 * 1024 * 1024,
@@ -385,8 +384,8 @@ def session(session_factory) -> Session:
 
 
 @pytest.fixture
-def fake_openrouter() -> FakeOpenRouterClient:
-    return FakeOpenRouterClient(
+def fake_llm() -> FakeStructuredLLMClient:
+    return FakeStructuredLLMClient(
         responses={
             "policy_page_classification": classification_for_pages(),
             "policy_summary": default_summary_response(),
@@ -405,7 +404,7 @@ def stub_extractor() -> StubExtractor:
 
 
 @pytest.fixture
-def app(settings, session_factory, fake_openrouter, memory_storage, stub_extractor):
+def app(settings, session_factory, fake_llm, memory_storage, stub_extractor):
     from app.shared.factory import create_app
 
     return create_app(
@@ -413,7 +412,7 @@ def app(settings, session_factory, fake_openrouter, memory_storage, stub_extract
         session_factory=session_factory,
         storage=memory_storage,
         extractor=stub_extractor,
-        openrouter=fake_openrouter,
+        llm_client=fake_llm,
         voice_provider=FakeVoiceProvider(),
         inline_jobs=True,
         run_worker=False,

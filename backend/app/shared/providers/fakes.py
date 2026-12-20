@@ -9,12 +9,13 @@ from pydantic import BaseModel, ValidationError
 
 from app.shared.core.errors import ProviderMalformedOutputError
 from app.shared.providers.sarvam import AudioResult, Transcript
+from app.shared.providers.structured_llm import StructuredLLMResult
 
 T = TypeVar("T", bound=BaseModel)
 
 
-class FakeOpenRouterClient:
-    """Returns canned structured outputs, optionally raising queued errors."""
+class FakeStructuredLLMClient:
+    """Returns canned structured outputs with deterministic provider metadata."""
 
     def __init__(
         self,
@@ -22,10 +23,14 @@ class FakeOpenRouterClient:
         *,
         default: Any = None,
         errors: list[Exception] | None = None,
+        provider: str = "fake",
+        model: str = "fake-model",
     ) -> None:
         self.responses = responses or {}
         self.default = default
         self.errors = list(errors or [])
+        self.provider = provider
+        self.model = model
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
     def generate_structured(
@@ -34,7 +39,7 @@ class FakeOpenRouterClient:
         instructions: str,
         payload: dict[str, Any],
         response_model: type[T],
-    ) -> T:
+    ) -> StructuredLLMResult[T]:
         self.calls.append((task, payload))
         if self.errors:
             raise self.errors.pop(0)
@@ -44,11 +49,12 @@ class FakeOpenRouterClient:
         if data is None:
             raise AssertionError(f"No fake response configured for task {task!r}")
         try:
-            return response_model.model_validate(data)
+            value = response_model.model_validate(data)
         except ValidationError as exc:
             raise ProviderMalformedOutputError(
                 "LLM provider returned malformed structured output."
             ) from exc
+        return StructuredLLMResult(value=value, provider=self.provider, model=self.model)
 
 
 class FakeVoiceProvider:

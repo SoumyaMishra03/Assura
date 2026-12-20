@@ -44,7 +44,7 @@ are synthetic demo data, not verified insurer information.
    `ASSURA_CORS_ORIGINS` includes both local frontend addresses:
 
    ```dotenv
-   ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
+   ASSURA_CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173","http://localhost:5174","http://127.0.0.1:5174"]
    ```
 
    The backend example already includes these. Restart the backend after
@@ -85,14 +85,16 @@ Use the seeded rider already selected in the frontend:
 
 1. **Check the policy desk.** Select **My policies** to view the synthetic
    sample policy and its source details. You can upload a policy you have
-   permission to share; processing it requires an OpenRouter key.
+   permission to share; processing uses the local Ollama model configured in
+   `backend/.env`.
 2. **Review coverage options.** Open **Cover options** to see the seeded
    behaviour profile and recommendations. Update the profile with information
    the rider has provided; do not guess their work pattern.
 3. **Start ClaimGuard.** Choose **ClaimGuard**, then describe an incident in
    text or select an audio file for direct voice intake. Text intake and
-   readiness assessment require an OpenRouter key. Voice intake requires a
-   Sarvam key. Provider requests may use your account quota.
+   readiness assessment use Ollama locally. Optional cloud fallback uses Groq
+   then OpenAI, only when explicitly enabled for synthetic demo data; OpenAI
+   usage may incur charges. Voice intake requires a Sarvam key.
 4. **Review before continuing.** Check the extracted profile and correct it if
    needed. Add relevant evidence and review the server-provided checklist.
 5. **Assess readiness.** Request an assessment and wait for the report. Review
@@ -101,7 +103,7 @@ Use the seeded rider already selected in the frontend:
 6. **Optionally log locally.** Confirm the local logging action if you want to
    record the prepared package in Assura. Nothing is sent to an insurer.
 
-If you do not configure provider keys, you can still check that the app opens,
+If Ollama is not installed/configured, you can still check that the app opens,
 the API connects, and the seeded policy data loads. Provider-backed processing
 will return a clear configuration error instead of pretending it succeeded.
 
@@ -109,10 +111,13 @@ will return a clear configuration error instead of pretending it succeeded.
 
 - **API unavailable:** start the backend and check
   `http://127.0.0.1:8000/health/ready`.
-- **Browser reports a connection or CORS error:** confirm that the backend is
-  configured for `localhost:5173` and `127.0.0.1:5173`, then restart it.
-- **Policy or claim processing fails:** check the provider key for that
-  feature in `backend/.env`. Keep the background worker enabled with
+- **Browser reports a connection or CORS error:** use a frontend address at
+  `localhost:5173` or `localhost:5174`; confirm the matching local origins are
+  configured in the backend, then restart it.
+- **Policy or claim processing fails:** confirm Ollama is running and
+  `ASSURA_OLLAMA_MODEL` names an installed model. Cloud fallback is off by
+  default; enable it only for synthetic local-demo data and configure the
+  Groq/OpenAI keys in `backend/.env`. Keep the worker enabled with
   `ASSURA_JOBS_ENABLED=true`.
 - **Database migration reports existing tables:** stop and use a fresh,
   dedicated development database. Do not drop a database containing data you
@@ -144,7 +149,7 @@ From `backend/`:
 
 ```powershell
 python -m pytest
-ruff check app tests alembic/env.py
-ruff format --check app tests alembic/env.py
+ruff check app tests alembic/env.py alembic/versions/0004_llm_provider_defaults.py
+ruff format --check app tests alembic/env.py alembic/versions/0004_llm_provider_defaults.py
 mypy app
 ```

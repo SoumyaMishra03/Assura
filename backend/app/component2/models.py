@@ -270,7 +270,7 @@ class ClaimReadinessReport(Base):
             "of claim approval."
         ),
     )
-    model_provider: Mapped[str] = mapped_column(Text, nullable=False, default="openrouter")
+    model_provider: Mapped[str] = mapped_column(Text, nullable=False, default="unknown")
     model_name: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

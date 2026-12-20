@@ -9,7 +9,7 @@ from app.component1.policies.classification import (
     SummaryGenerator,
 )
 from app.shared.core.errors import ProviderError, ProviderMalformedOutputError
-from app.shared.providers.fakes import FakeOpenRouterClient
+from app.shared.providers.fakes import FakeStructuredLLMClient
 
 PAGE_TEXT = (
     "Accidental injury during an eligible delivery shift may be covered up to the "
@@ -18,7 +18,7 @@ PAGE_TEXT = (
 
 
 def _classifier(settings, response) -> ClauseClassifier:
-    client = FakeOpenRouterClient(responses={"policy_page_classification": response})
+    client = FakeStructuredLLMClient(responses={"policy_page_classification": response})
     return ClauseClassifier(client, settings)
 
 
@@ -171,7 +171,7 @@ def _clauses() -> list[SummaryClause]:
 
 
 def test_summary_uses_llm_output_when_valid(settings):
-    client = FakeOpenRouterClient(
+    client = FakeStructuredLLMClient(
         responses={
             "policy_summary": {
                 "summary_text": "This policy may cover accidental injury during an eligible shift.",
@@ -188,14 +188,14 @@ def test_summary_uses_llm_output_when_valid(settings):
         clauses=_clauses(),
         missing_categories=["exclusions"],
     )
-    assert draft.model_provider == "openrouter"
-    assert draft.model_name == settings.openrouter_model
+    assert draft.model_provider == "fake"
+    assert draft.model_name == "fake-model"
     assert draft.summary_text.startswith("This policy may cover")
     assert draft.important_coverage == ["Accidental injury"]
 
 
 def test_summary_falls_back_deterministically_on_provider_error(settings):
-    client = FakeOpenRouterClient(
+    client = FakeStructuredLLMClient(
         responses={"policy_summary": {}},
         errors=[ProviderError("LLM provider is unavailable.")],
     )
@@ -233,7 +233,7 @@ def test_summary_list_items_are_trimmed():
 
 def test_classifier_truncates_page_text_sent_to_provider(settings):
     settings = settings.model_copy(update={"max_page_chars": 20})
-    client = FakeOpenRouterClient(responses={"policy_page_classification": {"clauses": []}})
+    client = FakeStructuredLLMClient(responses={"policy_page_classification": {"clauses": []}})
     classifier = ClauseClassifier(client, settings)
     page_text = "A" * 200
     classifier.classify_page(page_number=1, page_text=page_text, document_name="p.pdf")
@@ -260,7 +260,7 @@ def test_punctuation_only_original_text_is_dropped(settings):
 
 
 def test_summary_falls_back_on_malformed_llm_output(settings):
-    client = FakeOpenRouterClient(
+    client = FakeStructuredLLMClient(
         responses={
             "policy_summary": {
                 "summary_text": "short",
@@ -282,7 +282,7 @@ def test_summary_falls_back_on_malformed_llm_output(settings):
 
 
 def test_summary_whitespace_only_model_output_falls_back(settings):
-    client = FakeOpenRouterClient(
+    client = FakeStructuredLLMClient(
         responses={
             "policy_summary": {
                 "summary_text": "           ",
@@ -304,7 +304,7 @@ def test_summary_whitespace_only_model_output_falls_back(settings):
 
 def test_summary_caps_clauses_sent_to_provider(settings):
     settings = settings.model_copy(update={"max_summary_clauses": 1})
-    client = FakeOpenRouterClient(
+    client = FakeStructuredLLMClient(
         responses={
             "policy_summary": {
                 "summary_text": "This policy may cover accidental injury during a shift.",
@@ -336,7 +336,7 @@ def test_summary_caps_clauses_sent_to_provider(settings):
         clauses=clauses,
         missing_categories=[],
     )
-    assert draft.model_provider == "openrouter"
+    assert draft.model_provider == "fake"
     sent = client.calls[0][1]["clauses"]
     assert len(sent) == 1
     assert sent[0]["category"] == "coverage"

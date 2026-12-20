@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 
 import httpx
 import pytest
@@ -11,9 +13,13 @@ from app.shared.core.errors import (
     ProviderError,
     ProviderMalformedOutputError,
     ProviderTimeoutError,
+    ValidationAppError,
 )
-from app.shared.providers.openrouter import HttpOpenRouterClient
+from app.shared.factory import _build_llm_client
+from app.shared.providers.chat_completions import OpenAICompatibleChatProvider
+from app.shared.providers.fallback import FallbackStructuredLLMClient
 from app.shared.providers.sarvam import SarvamVoiceProvider
+from app.shared.providers.structured_llm import StructuredLLMResult
 from pydantic import BaseModel, SecretStr
 
 
@@ -21,68 +27,167 @@ class Answer(BaseModel):
     value: str
 
 
-def _chat_response(content: str, status: int = 200) -> httpx.Response:
+def _chat_response(content: str, status: int = 200, **headers: str) -> httpx.Response:
     return httpx.Response(
         status,
+        headers=headers,
         json={"choices": [{"message": {"content": content}}]},
     )
 
 
-def _client(settings, handler, sleeps: list[float] | None = None):
-    sleeps = sleeps if sleeps is not None else []
-    transport = httpx.MockTransport(handler)
-    settings = settings.model_copy(
-        update={
-            "openrouter_api_key": SecretStr("test-key-not-a-secret"),
-            "openrouter_max_retries": 2,
-        }
+def _llm_provider(
+    settings,
+    handler,
+    *,
+    provider: str = "groq",
+    model: str | None = "test-model",
+    api_key: str | None = "test-key-not-a-secret",
+    retries: int = 1,
+    sleeps: list[float] | None = None,
+) -> tuple[OpenAICompatibleChatProvider, list[float]]:
+    sleep_calls = sleeps if sleeps is not None else []
+    base_url = {
+        "ollama": "http://localhost:11434/v1",
+        "groq": "https://api.groq.com/openai/v1",
+        "openai": "https://api.openai.com/v1",
+    }[provider]
+    client = OpenAICompatibleChatProvider(
+        provider=provider,
+        base_url=base_url,
+        model=model,
+        api_key=SecretStr(api_key) if api_key else None,
+        timeout_seconds=settings.llm_timeout_seconds,
+        max_retries=retries,
+        retry_max_delay_seconds=settings.llm_retry_max_delay_seconds,
+        transport=httpx.MockTransport(handler),
+        sleep=sleep_calls.append,
     )
-    client = HttpOpenRouterClient(settings, transport=transport, sleep=sleeps.append)
-    return client, sleeps
+    return client, sleep_calls
 
 
-def test_missing_api_key_is_typed_and_non_retryable(settings):
-    settings = settings.model_copy(update={"openrouter_api_key": None})
-    client = HttpOpenRouterClient(settings)
-    with pytest.raises(ProviderError) as exc_info:
-        client.generate_structured("task", "instructions", {}, Answer)
-    assert exc_info.value.code == "llm_not_configured"
-    assert exc_info.value.retryable is False
-
-
-def test_structured_json_output_parses(settings):
+def test_ollama_uses_local_chat_endpoint_without_auth(settings):
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["Authorization"] == "Bearer test-key-not-a-secret"
-        assert "response_format" in json.loads(request.content)
-        return _chat_response('{"value": "ok"}')
+        assert request.url == "http://localhost:11434/v1/chat/completions"
+        assert "Authorization" not in request.headers
+        body = json.loads(request.content)
+        assert body["model"] == "local-model"
+        assert body["response_format"] == {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "Answer",
+                "schema": Answer.model_json_schema(),
+            },
+        }
+        return _chat_response('{"value": "local"}')
 
-    client, _ = _client(settings, handler)
-    result = client.generate_structured("task", "instructions", {"x": 1}, Answer)
-    assert result.value == "ok"
-
-
-def test_code_fenced_json_output_parses(settings):
-    client, _ = _client(
-        settings, lambda request: _chat_response('```json\n{"value": "fenced"}\n```')
+    client, _ = _llm_provider(
+        settings, handler, provider="ollama", model="local-model", api_key=None
     )
+    result = client.generate_structured("task", "instructions", {"x": 1}, Answer)
+    assert result.value.value == "local"
+    assert result.provider == "ollama"
+    assert result.model == "local-model"
+
+
+@pytest.mark.parametrize(
+    ("provider", "base_url"),
+    [
+        ("groq", "https://api.groq.com/openai/v1"),
+        ("openai", "https://api.openai.com/v1"),
+    ],
+)
+def test_hosted_chat_endpoint_uses_bearer_auth_without_extra_provider_headers(
+    settings, provider, base_url
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url == f"{base_url}/chat/completions"
+        assert request.headers["Authorization"] == "Bearer test-key-not-a-secret"
+        assert "HTTP-Referer" not in request.headers
+        assert "X-Title" not in request.headers
+        body = json.loads(request.content)
+        assert body["model"] == "test-model"
+        assert body["response_format"] == {"type": "json_object"}
+        return _chat_response('{"value": "hosted"}')
+
+    client, _ = _llm_provider(settings, handler, provider=provider)
     result = client.generate_structured("task", "instructions", {}, Answer)
-    assert result.value == "fenced"
+    assert result.value.value == "hosted"
+    assert result.provider == provider
 
 
-def test_retryable_status_is_retried_then_succeeds(settings):
+def test_missing_model_or_hosted_key_is_skipped_by_router(settings):
+    local = OpenAICompatibleChatProvider(
+        provider="ollama",
+        base_url="http://localhost:11434/v1",
+        model=None,
+        api_key=None,
+        timeout_seconds=settings.llm_timeout_seconds,
+        max_retries=0,
+        retry_max_delay_seconds=settings.llm_retry_max_delay_seconds,
+    )
+    hosted = OpenAICompatibleChatProvider(
+        provider="groq",
+        base_url="https://api.groq.com/openai/v1",
+        model="hosted-model",
+        api_key=None,
+        timeout_seconds=settings.llm_timeout_seconds,
+        max_retries=0,
+        retry_max_delay_seconds=settings.llm_retry_max_delay_seconds,
+    )
+    router = FallbackStructuredLLMClient(
+        [local, hosted],
+        cloud_fallback_enabled=True,
+    )
+    with pytest.raises(ProviderError) as exc_info:
+        router.generate_structured("task", "instructions", {}, Answer)
+    assert exc_info.value.code == "llm_not_configured"
+
+
+def test_retryable_status_uses_bounded_retry_after(settings):
     calls = {"count": 0}
+    sleeps: list[float] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls["count"] += 1
-        if calls["count"] < 3:
-            return httpx.Response(429, json={"error": "rate limited"})
+        if calls["count"] == 1:
+            return _chat_response("", 429, **{"Retry-After": "8"})
         return _chat_response('{"value": "recovered"}')
 
-    client, sleeps = _client(settings, handler)
+    client, _ = _llm_provider(settings, handler, retries=1, sleeps=sleeps)
     result = client.generate_structured("task", "instructions", {}, Answer)
-    assert result.value == "recovered"
-    assert calls["count"] == 3
-    assert sleeps == [0.25, 0.5]
+    assert result.value.value == "recovered"
+    assert calls["count"] == 2
+    assert sleeps == [settings.llm_retry_max_delay_seconds]
+
+
+def test_code_fenced_json_output_parses(settings):
+    client, _ = _llm_provider(
+        settings,
+        lambda request: _chat_response('```json\n{"value": "fenced"}\n```'),
+        retries=0,
+    )
+
+    result = client.generate_structured("task", "instructions", {}, Answer)
+
+    assert result.value.value == "fenced"
+
+
+def test_retry_after_http_date_is_bounded(settings):
+    calls = {"count": 0}
+    sleeps: list[float] = []
+    retry_after = format_datetime(datetime.now(UTC) + timedelta(seconds=30))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return _chat_response("", 429, **{"Retry-After": retry_after})
+        return _chat_response('{"value": "recovered"}')
+
+    client, _ = _llm_provider(settings, handler, retries=1, sleeps=sleeps)
+    result = client.generate_structured("task", "instructions", {}, Answer)
+
+    assert result.value.value == "recovered"
+    assert sleeps == [settings.llm_retry_max_delay_seconds]
 
 
 def test_retryable_status_exhausts_bounded_retries(settings):
@@ -92,33 +197,34 @@ def test_retryable_status_exhausts_bounded_retries(settings):
         calls["count"] += 1
         return httpx.Response(503)
 
-    client, _ = _client(settings, handler)
+    client, _ = _llm_provider(settings, handler, retries=1)
     with pytest.raises(ProviderError) as exc_info:
         client.generate_structured("task", "instructions", {}, Answer)
-    assert calls["count"] == 3
+    assert calls["count"] == 2
     assert exc_info.value.retryable is True
 
 
-def test_timeout_is_typed(settings):
+def test_timeout_is_typed_and_retryable(settings):
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("timed out", request=request)
 
-    client, _ = _client(settings, handler)
+    client, _ = _llm_provider(settings, handler, retries=0)
     with pytest.raises(ProviderTimeoutError):
         client.generate_structured("task", "instructions", {}, Answer)
 
 
-def test_non_retryable_4xx_is_rejected_without_retry(settings):
+def test_non_retryable_provider_error_is_typed(settings):
     calls = {"count": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls["count"] += 1
         return httpx.Response(400, json={"error": "bad request"})
 
-    client, _ = _client(settings, handler)
+    client, _ = _llm_provider(settings, handler)
     with pytest.raises(ProviderError) as exc_info:
         client.generate_structured("task", "instructions", {}, Answer)
     assert calls["count"] == 1
+    assert exc_info.value.code == "provider_request_rejected"
     assert exc_info.value.retryable is False
 
 
@@ -132,9 +238,218 @@ def test_non_retryable_4xx_is_rejected_without_retry(settings):
     ],
 )
 def test_malformed_structured_output_is_typed(settings, content):
-    client, _ = _client(settings, lambda request: _chat_response(content))
+    client, _ = _llm_provider(settings, lambda request: _chat_response(content), retries=0)
     with pytest.raises(ProviderMalformedOutputError):
         client.generate_structured("task", "instructions", {}, Answer)
+
+
+def test_schema_validation_failure_logs_category_without_output(settings, caplog):
+    private_output = "private-output-must-not-appear-in-logs"
+    client, _ = _llm_provider(
+        settings,
+        lambda request: _chat_response(json.dumps({"value": {"secret": private_output}})),
+        retries=0,
+    )
+    caplog.set_level("WARNING", logger="app.shared.providers.chat_completions")
+
+    with pytest.raises(ProviderMalformedOutputError):
+        client.generate_structured("claim_intake", "instructions", {}, Answer)
+
+    event = next(
+        record
+        for record in caplog.records
+        if record.getMessage() == "llm_provider_malformed_output"
+    )
+    assert event.failure_kind == "schema_validation"
+    assert private_output not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json={"choices": []}),
+        httpx.Response(200, json={"choices": [{"message": {"content": ["not", "text"]}}]}),
+    ],
+)
+def test_malformed_chat_responses_are_typed(settings, response):
+    client, _ = _llm_provider(settings, lambda request: response, retries=0)
+    with pytest.raises(ProviderMalformedOutputError):
+        client.generate_structured("task", "instructions", {}, Answer)
+
+
+def test_connection_errors_retry_then_raise_typed_provider_error(settings):
+    calls = {"count": 0}
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        raise httpx.ConnectError("connection refused", request=request)
+
+    client, _ = _llm_provider(settings, handler, retries=1, sleeps=sleeps)
+    with pytest.raises(ProviderError) as exc_info:
+        client.generate_structured("task", "instructions", {}, Answer)
+    assert exc_info.value.retryable is True
+    assert calls["count"] == 2
+    assert sleeps == [0.25]
+
+
+def test_provider_logs_metadata_without_request_or_response_content(settings, caplog):
+    prompt_secret = "synthetic-claim-description-must-not-be-logged"
+    response_secret = "private-model-output-must-not-be-logged"
+    caplog.set_level("INFO")
+    client, _ = _llm_provider(
+        settings,
+        lambda request: _chat_response(json.dumps({"value": response_secret})),
+        retries=0,
+    )
+
+    client.generate_structured(
+        "claim_intake", "instructions", {"description": prompt_secret}, Answer
+    )
+
+    assert any(
+        record.name == "app.shared.providers.chat_completions"
+        and getattr(record, "provider", None) == "groq"
+        and getattr(record, "task", None) == "claim_intake"
+        for record in caplog.records
+    )
+    assert prompt_secret not in caplog.text
+    assert response_secret not in caplog.text
+
+
+class _StubLLMProvider:
+    def __init__(self, provider: str, *, error: Exception | None = None, configured=True):
+        self.provider = provider
+        self.model = f"{provider}-model"
+        self.is_configured = configured
+        self.error = error
+        self.calls = 0
+
+    def generate_structured(self, task, instructions, payload, response_model):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        value = response_model.model_validate({"value": self.provider})
+        return StructuredLLMResult(value, self.provider, self.model)
+
+
+def test_router_returns_ollama_result_without_contacting_cloud():
+    ollama = _StubLLMProvider("ollama")
+    groq = _StubLLMProvider("groq")
+    openai = _StubLLMProvider("openai")
+    router = FallbackStructuredLLMClient(
+        [ollama, groq, openai],
+        cloud_fallback_enabled=True,
+    )
+
+    result = router.generate_structured("task", "instructions", {}, Answer)
+
+    assert result.value.value == "ollama"
+    assert (ollama.calls, groq.calls, openai.calls) == (1, 0, 0)
+
+
+def test_missing_cloud_credentials_do_not_block_local_success():
+    ollama = _StubLLMProvider("ollama")
+    groq = _StubLLMProvider("groq", configured=False)
+    openai = _StubLLMProvider("openai", configured=False)
+    router = FallbackStructuredLLMClient(
+        [ollama, groq, openai],
+        cloud_fallback_enabled=True,
+    )
+
+    result = router.generate_structured("task", "instructions", {}, Answer)
+
+    assert result.provider == "ollama"
+    assert (ollama.calls, groq.calls, openai.calls) == (1, 0, 0)
+
+
+def test_factory_constructs_the_fixed_provider_order(settings):
+    client = _build_llm_client(settings)
+
+    assert [provider.provider for provider in client._providers] == [
+        "ollama",
+        "groq",
+        "openai",
+    ]
+
+
+def test_router_falls_through_in_order_when_cloud_is_enabled():
+    ollama = _StubLLMProvider("ollama", error=ProviderError("offline"))
+    groq = _StubLLMProvider("groq", error=ProviderError("rate limited"))
+    openai = _StubLLMProvider("openai")
+    router = FallbackStructuredLLMClient(
+        [ollama, groq, openai],
+        cloud_fallback_enabled=True,
+    )
+
+    result = router.generate_structured("task", "instructions", {}, Answer)
+
+    assert result.value.value == "openai"
+    assert (ollama.calls, groq.calls, openai.calls) == (1, 1, 1)
+
+
+def test_router_returns_groq_result_without_calling_openai():
+    ollama = _StubLLMProvider("ollama", error=ProviderError("offline"))
+    groq = _StubLLMProvider("groq")
+    openai = _StubLLMProvider("openai")
+    router = FallbackStructuredLLMClient(
+        [ollama, groq, openai],
+        cloud_fallback_enabled=True,
+    )
+
+    result = router.generate_structured("task", "instructions", {}, Answer)
+
+    assert result.provider == "groq"
+    assert (ollama.calls, groq.calls, openai.calls) == (1, 1, 0)
+
+
+def test_router_aggregates_failures_without_exposing_provider_messages():
+    ollama = _StubLLMProvider("ollama", error=ProviderError("private prompt contents"))
+    groq = _StubLLMProvider("groq", error=ProviderError("private upstream response"))
+    openai = _StubLLMProvider("openai", error=ProviderError("private authentication detail"))
+    router = FallbackStructuredLLMClient(
+        [ollama, groq, openai],
+        cloud_fallback_enabled=True,
+    )
+
+    with pytest.raises(ProviderError) as exc_info:
+        router.generate_structured("task", "instructions", {}, Answer)
+
+    assert exc_info.value.code == "provider_unavailable"
+    assert exc_info.value.details == {"providers_tried": ["ollama", "groq", "openai"]}
+    assert "private" not in str(exc_info.value)
+    assert (ollama.calls, groq.calls, openai.calls) == (1, 1, 1)
+
+
+def test_router_does_not_contact_cloud_when_disabled():
+    ollama = _StubLLMProvider("ollama", error=ProviderError("offline"))
+    groq = _StubLLMProvider("groq")
+    openai = _StubLLMProvider("openai")
+    router = FallbackStructuredLLMClient(
+        [ollama, groq, openai],
+        cloud_fallback_enabled=False,
+    )
+
+    with pytest.raises(ProviderError) as exc_info:
+        router.generate_structured("task", "instructions", {}, Answer)
+
+    assert exc_info.value.code == "provider_unavailable"
+    assert (ollama.calls, groq.calls, openai.calls) == (1, 0, 0)
+
+
+def test_router_does_not_fallback_for_application_validation_errors():
+    ollama = _StubLLMProvider("ollama", error=ValidationAppError("invalid input"))
+    groq = _StubLLMProvider("groq")
+    router = FallbackStructuredLLMClient(
+        [ollama, groq],
+        cloud_fallback_enabled=True,
+    )
+
+    with pytest.raises(ValidationAppError):
+        router.generate_structured("task", "instructions", {}, Answer)
+
+    assert (ollama.calls, groq.calls) == (1, 0)
 
 
 def _sarvam(settings, handler):
@@ -184,9 +499,11 @@ def test_sarvam_timeout_and_upstream_error(settings):
 
 def test_sarvam_synthesis_decodes_audio(settings):
     audio = b"RIFFwavdata"
+    captured: dict[str, object] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/text-to-speech"
+        captured["payload"] = json.loads(request.content)
         return httpx.Response(
             200,
             json={"audios": [base64.b64encode(audio).decode()], "mime_type": "audio/wav"},
@@ -196,84 +513,18 @@ def test_sarvam_synthesis_decodes_audio(settings):
     result = provider.synthesize("hello", "en-IN")
     assert result.audio == audio
     assert result.mime_type == "audio/wav"
+    assert captured["payload"] == {
+        "text": "hello",
+        "target_language_code": "en-IN",
+        "speaker": "shubh",
+        "model": "bulbul:v3",
+    }
 
 
 def test_sarvam_synthesis_rejects_malformed_audio(settings):
     provider = _sarvam(settings, lambda request: httpx.Response(200, json={"audios": []}))
     with pytest.raises(ProviderMalformedOutputError):
         provider.synthesize("hello", "en-IN")
-
-
-def test_openrouter_connection_errors_retry_then_raise_typed_error(settings):
-    calls = {"count": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["count"] += 1
-        raise httpx.ConnectError("connection refused", request=request)
-
-    client, sleeps = _client(settings, handler)
-    with pytest.raises(ProviderError) as exc_info:
-        client.generate_structured("task", "instructions", {}, Answer)
-    assert exc_info.value.retryable is True
-    assert calls["count"] == 3
-    assert sleeps == [0.25, 0.5]
-
-
-def test_openrouter_timeouts_retry_with_backoff_then_raise_timeout(settings):
-    calls = {"count": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["count"] += 1
-        raise httpx.ReadTimeout("timed out", request=request)
-
-    client, sleeps = _client(settings, handler)
-    with pytest.raises(ProviderTimeoutError) as exc_info:
-        client.generate_structured("task", "instructions", {}, Answer)
-    assert exc_info.value.code == "provider_timeout"
-    assert calls["count"] == 3
-    assert sleeps == [0.25, 0.5]
-
-
-def test_openrouter_rate_limit_exhaustion_keeps_rate_limit_code(settings):
-    client, sleeps = _client(settings, lambda request: httpx.Response(429))
-    with pytest.raises(ProviderError) as exc_info:
-        client.generate_structured("task", "instructions", {}, Answer)
-    assert exc_info.value.code == "provider_rate_limited"
-    assert exc_info.value.retryable is True
-    assert sleeps == [0.25, 0.5]
-
-
-def test_openrouter_rejected_request_sets_referer_and_does_not_retry(settings):
-    calls = {"count": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["count"] += 1
-        assert request.headers["HTTP-Referer"] == "https://assura.example.test"
-        return httpx.Response(400, json={"error": "bad request"})
-
-    settings = settings.model_copy(update={"openrouter_app_url": "https://assura.example.test"})
-    client, _ = _client(settings, handler)
-    with pytest.raises(ProviderError) as exc_info:
-        client.generate_structured("task", "instructions", {}, Answer)
-    assert exc_info.value.code == "provider_request_rejected"
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.retryable is False
-    assert calls["count"] == 1
-
-
-@pytest.mark.parametrize(
-    "response",
-    [
-        httpx.Response(200, text="not json at all"),
-        httpx.Response(200, json={"choices": []}),
-        httpx.Response(200, json={"choices": [{"message": {"content": ["not", "text"]}}]}),
-        httpx.Response(200, json={"choices": [{"message": {"content": "[1, 2]"}}]}),
-    ],
-)
-def test_openrouter_malformed_http_responses_are_typed(settings, response):
-    client, _ = _client(settings, lambda request: response)
-    with pytest.raises(ProviderMalformedOutputError):
-        client.generate_structured("task", "instructions", {}, Answer)
 
 
 def test_sarvam_validates_empty_inputs_before_http(settings):
@@ -339,7 +590,7 @@ def test_sarvam_synthesis_sends_voice_payload_and_rejects_invalid_base64(setting
     assert isinstance(payload, dict)
     assert payload["speaker"] == "anushka"
     assert payload["target_language_code"] == "hi-IN"
-    assert payload["model"] == "bulbul:v2"
+    assert payload["model"] == "bulbul:v3"
 
     bad = _sarvam(
         settings,
@@ -347,6 +598,25 @@ def test_sarvam_synthesis_sends_voice_payload_and_rejects_invalid_base64(setting
     )
     with pytest.raises(ProviderMalformedOutputError):
         bad.synthesize("hello", "en-IN")
+
+
+def test_sarvam_synthesis_rejection_logs_safe_upstream_status(settings, caplog):
+    response_body = "provider error includes sensitive upstream detail"
+    provider = _sarvam(settings, lambda request: httpx.Response(400, text=response_body))
+
+    with pytest.raises(ProviderError) as exc_info:
+        provider.synthesize("private rider text", "en-IN")
+
+    assert exc_info.value.code == "provider_request_rejected"
+    event = next(
+        record
+        for record in caplog.records
+        if record.getMessage() == "sarvam_synthesis_request_rejected"
+    )
+    assert event.status_code == 400
+    assert event.model == "bulbul:v3"
+    assert "private rider text" not in caplog.text
+    assert response_body not in caplog.text
 
 
 @pytest.mark.parametrize(

@@ -55,7 +55,7 @@ app/component1/
     extraction.py      PDF/DOCX/image extraction + OCR routing and adapters
     identity.py        Regex policy-identity extraction
     categories.py      The nine categories and status wording
-    classification.py  ClauseClassifier + SummaryGenerator (OpenRouter + checks)
+    classification.py  ClauseClassifier + SummaryGenerator (structured LLM + checks)
     repository.py      Rider-scoped persistence helpers
     queries.py         PolicyQueryService: status, list/detail, patch, behaviour
     dependencies.py    FastAPI dependency helpers for Component 1 services
@@ -176,8 +176,8 @@ For every policy, all nine statuses are returned:
   `Not found in provided documents`.
 
 `original_text` is stored verbatim (whitespace-normalised) from the source page.
-`ClauseClassifier` asks OpenRouter for strict JSON per page and accepts a clause
-only if:
+`ClauseClassifier` asks the shared local-first structured LLM client for strict
+JSON per page and accepts a clause only if:
 
 - its category is one of the nine;
 - `original_text` is a verbatim normalised substring of that page's extracted
@@ -186,10 +186,12 @@ only if:
 
 Per-page (`ASSURA_MAX_CLAUSES_PER_PAGE`) and summary-input
 (`ASSURA_MAX_SUMMARY_CLAUSES`) caps limit pathological output. `SummaryGenerator`
-uses OpenRouter for the plain-language summary and falls back to a deterministic
-summary from extracted clauses if the provider fails; provider/model names are
-recorded. Missing categories are described as not found in provided documents
-(never as proof that terms are absent from the full policy).
+uses the same Ollama-first chain for the plain-language summary and falls back
+to a deterministic summary from extracted clauses if every eligible provider
+fails; the actual provider/model are recorded. Cloud fallback is disabled by
+default and may be enabled only in local demo mode with synthetic data. Missing
+categories are described as not found in provided documents (never as proof
+that terms are absent from the full policy).
 
 ### 5. Deterministic recommendations
 
@@ -249,8 +251,9 @@ in-memory SQLite unless a disposable PostgreSQL URL is provided.
 - `app.shared.core.errors` defines typed errors and the safe error envelope;
   `middleware.py` attaches `X-Request-Id`, logs safely, redacts secrets, and
   returns the same envelope even for unexpected exceptions.
-- `app.shared.providers.openrouter.OpenRouterClient` handles structured LLM calls
-  with timeouts/retries and strict Pydantic response validation.
+- `app.shared.providers.structured_llm.StructuredLLMClient` is the provider
+  seam; the shared router applies Ollama -> optional Groq -> OpenAI failover,
+  timeouts/retries, and strict Pydantic response validation.
 - `app.shared.storage.base.LocalFileStorage` restricts access under
   `ASSURA_STORAGE_ROOT` and rejects traversal; PostgreSQL forbids Drive-style
   storage keys.
@@ -260,8 +263,9 @@ in-memory SQLite unless a disposable PostgreSQL URL is provided.
 Relevant environment variables (all `ASSURA_*`; see `backend/.env.example`):
 `DATABASE_URL`, `STORAGE_ROOT`, `MAX_UPLOAD_BYTES`, `MAX_DOCUMENT_PAGES`,
 `MAX_PAGE_CHARS`, `TESSERACT_CMD`, `OCR_MIN_CONFIDENCE`,
-`MIN_NATIVE_TEXT_CHARS`, `PDF_RENDER_DPI`, `OPENROUTER_API_KEY`,
-`OPENROUTER_BASE_URL`, `OPENROUTER_MODEL`, `JOBS_ENABLED`,
+`MIN_NATIVE_TEXT_CHARS`, `PDF_RENDER_DPI`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL`,
+`LLM_CLOUD_FALLBACK_ENABLED`, `GROQ_API_KEY`, `GROQ_MODEL`, `OPENAI_API_KEY`,
+`OPENAI_MODEL`, `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RETRIES`, `JOBS_ENABLED`,
 `JOB_POLL_INTERVAL_SECONDS`, `JOB_MAX_ATTEMPTS`, `JOB_LEASE_SECONDS`,
 `JOB_RETRY_BACKOFF_SECONDS`, `MAX_CLAUSES_PER_PAGE`, `MAX_SUMMARY_CLAUSES`.
 
@@ -277,8 +281,8 @@ uvicorn app.main:app --reload --port 8000
 python -m pytest
 
 # Quality checks
-ruff check app tests alembic/env.py
-ruff format --check app tests alembic/env.py
+ruff check app tests alembic/env.py alembic/versions/0004_llm_provider_defaults.py
+ruff format --check app tests alembic/env.py alembic/versions/0004_llm_provider_defaults.py
 mypy app
 ```
 

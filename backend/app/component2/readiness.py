@@ -26,7 +26,7 @@ from app.component2.schemas import StrictModel
 from app.shared.core.config import Settings
 from app.shared.core.time import utcnow
 from app.shared.jobs.base import PermanentJobError
-from app.shared.providers.openrouter import OpenRouterClient
+from app.shared.providers.structured_llm import StructuredLLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -110,12 +110,12 @@ class ClaimAssessmentProcessor:
         self,
         *,
         session_factory: sessionmaker[Session],
-        openrouter: OpenRouterClient,
+        llm_client: StructuredLLMClient,
         settings: Settings,
         policy_reader_factory: PolicyContextReaderFactory = DatabasePolicyContextReader,
     ) -> None:
         self._session_factory = session_factory
-        self._openrouter = openrouter
+        self._llm_client = llm_client
         self._settings = settings
         self._policy_reader_factory = policy_reader_factory
 
@@ -279,7 +279,7 @@ class ClaimAssessmentProcessor:
                 session,
                 claim=claim,
                 policies=policies,
-                openrouter=self._openrouter,
+                llm_client=self._llm_client,
                 version=version,
             )
             logger.info(
@@ -333,7 +333,7 @@ class ClaimAssessmentProcessor:
             )
             recommended = next((item for item in assessments if item.is_recommended), None)
             recommended_actions = _recommended_actions(checklist, profile_missing)
-            narrative = self._openrouter.generate_structured(
+            narrative_result = self._llm_client.generate_structured(
                 "claim_readiness_synthesis",
                 (
                     "Write a concise preparation summary using only the supplied "
@@ -363,6 +363,7 @@ class ClaimAssessmentProcessor:
                 },
                 ClaimReadinessNarrative,
             )
+            narrative = narrative_result.value
             validate_non_adjudicative_text(narrative.report_text)
             report_text = narrative.report_text
 
@@ -410,8 +411,8 @@ class ClaimAssessmentProcessor:
                     "AI-assisted preparation only; not an insurer decision or guarantee "
                     "of claim approval."
                 ),
-                model_provider="openrouter",
-                model_name=self._settings.openrouter_model,
+                model_provider=narrative_result.provider,
+                model_name=narrative_result.model,
                 created_at=utcnow(),
                 source_job_id=job_id,
                 source_fingerprint=actual_fingerprint,

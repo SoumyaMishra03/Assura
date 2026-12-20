@@ -80,11 +80,13 @@ the old report `stale`; prior report and assessment versions remain available
 in storage.
 
 Matching reads only current-rider policies through the `PolicyContextReader`
-interface, checks policy periods/status deterministically, and uses OpenRouter
-for bounded clause interpretation and report-text synthesis from validated
-intake, evidence metadata, and cited assessments. Every cited clause must belong
-to the provided rider-owned policy context; citations include document, page,
-and extraction method/confidence when available. Fit scores are relative policy-fit
+interface, checks policy periods/status deterministically, and uses the shared
+Ollama-first structured LLM chain for bounded clause interpretation and
+report-text synthesis from validated intake, evidence metadata, and cited
+assessments. Optional Groq then OpenAI fallback is disabled by default and is
+for synthetic local-demo data only. Every cited clause must belong to the
+provided rider-owned policy context; citations include document, page, and
+extraction method/confidence when available. Fit scores are relative policy-fit
 indices, **not approval likelihoods**; new reports do not calculate a
 percentage. Readiness bands are qualitative.
 
@@ -127,7 +129,7 @@ authorization values, or provider request/response bodies.
 ## Prototype limitations
 
 - `X-Rider-Id` is a prototype identity header, not production authentication.
-- OpenRouter extraction/matching is not actuarially validated; humans must verify
+- LLM extraction/matching is not actuarially validated; humans must verify
   facts and citations against complete policy documents.
 - Uploaded evidence is not verified or accepted by an insurer.
 - Private files use configured local storage; production deployment needs a

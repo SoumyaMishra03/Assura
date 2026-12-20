@@ -8,7 +8,7 @@ import pytest
 from app.component1.policies.categories import CATEGORIES
 from app.shared.core.errors import ExtractionError, ProviderError
 from app.shared.factory import create_app
-from app.shared.providers.fakes import FakeOpenRouterClient, FakeVoiceProvider
+from app.shared.providers.fakes import FakeStructuredLLMClient, FakeVoiceProvider
 
 from tests.conftest import (
     PDF_BYTES,
@@ -112,7 +112,7 @@ def test_policy_detail_exposes_all_nine_categories_and_sources(client):
     condition = next(c for c in body["clauses"] if c["category"] == "claim_conditions")
     assert condition["source"]["page_number"] == 2
 
-    assert body["summary"]["model_provider"] == "openrouter"
+    assert body["summary"]["model_provider"] == "fake"
     assert body["summary"]["summary_text"]
     assert "not legal or insurance advice" in body["summary"]["disclaimer"].lower()
     assert "not mean" in body["disclaimer"].lower()
@@ -251,7 +251,7 @@ def test_behavior_profile_put_and_get(client):
 
 
 def test_failed_document_can_be_retried(
-    settings, session_factory, fake_openrouter, memory_storage, session
+    settings, session_factory, fake_llm, memory_storage, session
 ):
     from tests.conftest import seed_products, seed_rider
 
@@ -263,7 +263,7 @@ def test_failed_document_can_be_retried(
         session_factory=session_factory,
         storage=memory_storage,
         extractor=failing_extractor,
-        openrouter=fake_openrouter,
+        llm_client=fake_llm,
         voice_provider=FakeVoiceProvider(),
         inline_jobs=True,
         run_worker=False,
@@ -308,7 +308,7 @@ def test_summary_falls_back_when_llm_fails(settings, session_factory, memory_sto
     def _fail_summary(_payload):
         raise ProviderError("LLM provider is unavailable.")
 
-    fake = FakeOpenRouterClient(
+    fake = FakeStructuredLLMClient(
         responses={
             "policy_page_classification": classification_for_pages(),
             "policy_summary": _fail_summary,
@@ -319,7 +319,7 @@ def test_summary_falls_back_when_llm_fails(settings, session_factory, memory_sto
         session_factory=session_factory,
         storage=memory_storage,
         extractor=StubExtractor(),
-        openrouter=fake,
+        llm_client=fake,
         voice_provider=FakeVoiceProvider(),
         inline_jobs=True,
         run_worker=False,
@@ -367,7 +367,7 @@ def test_llm_hallucinated_clause_is_not_persisted(
             }
         return {"clauses": []}
 
-    fake = FakeOpenRouterClient(
+    fake = FakeStructuredLLMClient(
         responses={
             "policy_page_classification": _response,
             "policy_summary": default_summary_response(),
@@ -378,7 +378,7 @@ def test_llm_hallucinated_clause_is_not_persisted(
         session_factory=session_factory,
         storage=memory_storage,
         extractor=StubExtractor(),
-        openrouter=fake,
+        llm_client=fake,
         voice_provider=FakeVoiceProvider(),
         inline_jobs=True,
         run_worker=False,
@@ -403,7 +403,7 @@ def test_retryable_provider_error_marks_document_failed(
 
     seed_rider(session)
     seed_products(session)
-    fake = FakeOpenRouterClient(
+    fake = FakeStructuredLLMClient(
         responses={"policy_page_classification": {}, "policy_summary": default_summary_response()},
         errors=[ProviderError("LLM provider is temporarily unavailable.")],
     )
@@ -412,7 +412,7 @@ def test_retryable_provider_error_marks_document_failed(
         session_factory=session_factory,
         storage=memory_storage,
         extractor=StubExtractor(),
-        openrouter=fake,
+        llm_client=fake,
         voice_provider=FakeVoiceProvider(),
         inline_jobs=True,
         run_worker=False,

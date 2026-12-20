@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS policy_summaries (
     important_coverage JSONB NOT NULL DEFAULT '[]'::jsonb,
     important_exclusions JSONB NOT NULL DEFAULT '[]'::jsonb,
     important_conditions JSONB NOT NULL DEFAULT '[]'::jsonb,
-    model_provider TEXT NOT NULL DEFAULT 'openrouter',
+    model_provider TEXT NOT NULL DEFAULT 'unknown',
     model_name TEXT,
     generated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -274,7 +274,7 @@ CREATE TABLE IF NOT EXISTS claim_readiness_reports (
     recommended_actions JSONB NOT NULL DEFAULT '[]'::jsonb,
     report_text TEXT NOT NULL,
     disclaimer TEXT NOT NULL DEFAULT 'AI estimate for preparation only; not an insurer decision or guarantee of claim approval.',
-    model_provider TEXT NOT NULL DEFAULT 'openrouter',
+    model_provider TEXT NOT NULL DEFAULT 'unknown',
     model_name TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     source_job_id UUID UNIQUE REFERENCES background_jobs(id) ON DELETE SET NULL,
